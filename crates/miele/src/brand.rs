@@ -27,9 +27,9 @@ pub fn status(d: &Device) -> Status {
     let s = &d.state;
     let code = s.status.value_raw;
     match code {
-        255 => return Status::NotConnected,
         _ if s.signal_failure => return Status::Fault { text: None },
-        0 | 1 => return Status::Off,
+        1 => return Status::Off,
+        255 => return Status::NotConnected,
         5 if COOLERS.contains(&d.ident.kind.value_raw) => return Status::Ready,
         5 => {
             let (programme, phase) = activity(d);

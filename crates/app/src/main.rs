@@ -1085,6 +1085,27 @@ mod tests {
     }
 
     #[test]
+    fn card_tone_agrees_with_status_on_odd_states() {
+        let raw: serde_json::Value = serde_json::from_str(FIXTURES[3].1).unwrap();
+        let make = |status: i64, failure: bool| -> Device {
+            let mut v = raw["000000000001"].clone();
+            v["state"]["status"]["value_raw"] = status.into();
+            v["state"]["signalFailure"] = failure.into();
+            // Mobile start on, so the card's control hint does not colour it.
+            v["state"]["remoteEnable"]["mobileStart"] = true.into();
+            serde_json::from_value(v).unwrap()
+        };
+        for (status, failure) in [(255, true), (0, false), (99, false)] {
+            let d = make(status, failure);
+            assert_eq!(
+                card("x", &d).tone,
+                freemiele_miele::status(&d).tone(),
+                "status {status} failure {failure}"
+            );
+        }
+    }
+
+    #[test]
     fn golden_cards() {
         for (name, json) in FIXTURES {
             let devices: Devices = serde_json::from_str(json).unwrap();
