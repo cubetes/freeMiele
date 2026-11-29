@@ -1,0 +1,16 @@
+[
+  {
+    "id": "",
+    "label": "Fridge-freezer · KFN 7774 D",
+    "tone": "ready",
+    "chip": "On",
+    "title": "4 °C / -18 °C",
+    "sub": "Mobile start is off. Turn it on at the machine.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "fridge"
+  }
+]

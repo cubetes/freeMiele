@@ -1,0 +1,16 @@
+[
+  {
+    "id": "000000000024",
+    "label": "Washer dryer · WTR860",
+    "tone": "running",
+    "chip": "In use",
+    "title": "Main wash · 23 min left",
+    "sub": "Sportswear · 40 °C · 1200 rpm",
+    "minutes_left": 23,
+    "progress": 62,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "washing"
+  }
+]

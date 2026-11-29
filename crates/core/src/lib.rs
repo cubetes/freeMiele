@@ -1198,6 +1198,117 @@ pub fn logout() -> Result<bool> {
 mod tests {
     use super::*;
 
+    // Golden files pin today's output. UPDATE_GOLDEN=1 rewrites them; a missing file is written.
+    fn normalise_clock(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            let rest = &s[i..];
+            let word = ["starts at ", "Starts at "]
+                .into_iter()
+                .find(|w| rest.starts_with(w));
+            let clock = word.map(|w| &b[i + w.len()..]).filter(|t| {
+                t.len() >= 5
+                    && t[..5]
+                        .iter()
+                        .enumerate()
+                        .all(|(k, c)| (k == 2) == (*c == b':') && (k == 2 || c.is_ascii_digit()))
+            });
+            if let (Some(w), Some(_)) = (word, clock) {
+                out.push_str(w);
+                out.push_str("--:--");
+                i += w.len() + 5;
+            } else {
+                let c = rest.chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    fn golden(name: &str, actual: &str) {
+        let path = format!(
+            "{}{name}",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/golden/")
+        );
+        let actual = normalise_clock(actual);
+        if std::env::var("UPDATE_GOLDEN").is_ok_and(|v| v == "1")
+            || !std::path::Path::new(&path).exists()
+        {
+            std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            actual,
+            "golden file {name}"
+        );
+    }
+
+    const FIXTURES: [(&str, &str); 5] = [
+        (
+            "devices.dishwasher-waiting",
+            include_str!("../../../fixtures/devices.dishwasher-waiting.sample.json"),
+        ),
+        (
+            "devices.fridge-freezer",
+            include_str!("../../../fixtures/devices.fridge-freezer.sample.json"),
+        ),
+        (
+            "devices",
+            include_str!("../../../fixtures/devices.sample.json"),
+        ),
+        (
+            "devices.states",
+            include_str!("../../../fixtures/devices.states.sample.json"),
+        ),
+        (
+            "devices.washer-running",
+            include_str!("../../../fixtures/devices.washer-running.sample.json"),
+        ),
+    ];
+
+    #[test]
+    fn golden_status_lines() {
+        let mut out = String::new();
+        for (name, json) in FIXTURES {
+            out.push_str(&format!("== {name}\n"));
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            let mut ids: Vec<_> = devices.keys().collect();
+            ids.sort();
+            for id in ids {
+                let d = &devices[id];
+                out.push_str(&format!("{id}\t{}\n", status_line(d)));
+                out.push_str(&format!("{:?}\n{:?}\n", activity(d), details(d)));
+            }
+        }
+        golden("status_lines.txt", &out);
+    }
+
+    #[test]
+    fn golden_care_and_history() {
+        let f: FillingLevels =
+            serde_json::from_str(include_str!("../../../fixtures/fillingLevels.sample.json"))
+                .unwrap();
+        let mut out = format!(
+            "{:?}\n{:?}\n{:?}\n",
+            care_line(&f),
+            twin_dos_line(&f),
+            dishwasher_line(&f)
+        );
+        let runs: Vec<LastRun> = serde_json::from_str(include_str!(
+            "../../../fixtures/washer.lastUsedPrograms.sample.json"
+        ))
+        .unwrap();
+        for r in &runs {
+            out.push_str(&format!("{}\n", history_line(r, 3600)));
+        }
+        golden("care_history.txt", &out);
+    }
+
     fn after(status: i64) -> State {
         serde_json::from_value(serde_json::json!({
             "status": {"value_raw": status, "value_localized": ""},

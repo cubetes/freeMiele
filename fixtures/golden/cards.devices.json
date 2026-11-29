@@ -1,0 +1,20 @@
+[
+  {
+    "id": "000123456789",
+    "label": "Coffee Machine · CM6160",
+    "tone": "off",
+    "chip": "Off",
+    "title": "Off",
+    "sub": "Turn the machine on to make a drink.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": {
+      "id": "000123456789",
+      "on": false,
+      "mobile_start": false
+    },
+    "fault": false,
+    "login": false,
+    "icon": "power"
+  }
+]

@@ -1,0 +1,38 @@
+== devices.dishwasher-waiting
+000000000007	G7310 Dishwasher: Waiting to start, ECO, starts at --:--, 3h15 left
+(Some("ECO"), None)
+None
+== devices.fridge-freezer
+000000000021	KFN 7774 D Fridge-freezer: In use · 4 °C / -18 °C
+(None, None)
+None
+== devices
+000123456789	CM6160 Coffee Machine: Off (mobile start off) — needs attention: check the machine's display
+(None, None)
+None
+== devices.states
+000000000001	CM6160 Coffee Machine: Off (mobile start off)
+(None, None)
+None
+000000000002	CM6160 Coffee Machine: On
+(None, None)
+None
+000000000003	CM6160 Coffee Machine: In use, Espresso
+(Some("Espresso"), None)
+None
+000000000004	CM6160 Coffee Machine: In use, Appliance rinse · Rinse (mobile start off)
+(Some("Appliance rinse"), Some("Rinse"))
+None
+000000000005	WTR860 Washer dryer: Program ended, Sportswear (mobile start off)
+(Some("Sportswear"), None)
+None
+000000000006	WTR860 Washer dryer: On (mobile start off) — FAULT
+(None, None)
+None
+000000000007	WTR860 Washer dryer: Not connected (mobile start off)
+(None, None)
+None
+== devices.washer-running
+000000000024	WTR860 Washer dryer: In use, Sportswear · Main wash (40 °C · 1200 rpm), 0h23 left (mobile start off)
+(Some("Sportswear"), Some("Main wash"))
+Some("40 °C · 1200 rpm")
