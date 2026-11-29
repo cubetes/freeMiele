@@ -1,0 +1,6 @@
+# Same line endings on every system: Windows checkouts must not turn scripts or golden files into CRLF.
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary
+*.ttf binary

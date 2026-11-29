@@ -9,6 +9,10 @@ case "$(uname)" in
   Darwin | MINGW* | MSYS* | CYGWIN*) ;;
   *)
     if ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+      if [[ "$(uname)" == Linux && -n "${CI:-}" ]]; then
+        echo "CI must build the desktop app, but Tauri's system libraries are missing: check the apt step in ci.yml." >&2
+        exit 1
+      fi
       skip="--exclude freemiele-app"
       echo "Skipping the desktop app: Tauri's system libraries are missing (see CONTRIBUTING)."
     fi
