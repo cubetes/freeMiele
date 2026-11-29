@@ -18,6 +18,7 @@ by Miele.
 2. Register your own client ID and secret at <https://developer.miele.com>. Every person needs
    their own; never share them. Self-registered keys are for personal, non-commercial use.
 3. `cargo run -p freemiele-cli -- login`, then `cargo run -p freemiele-cli -- status`.
+4. On Linux, the desktop app needs Tauri's system libraries: `sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`.
 
 The code is a Cargo workspace: `crates/core` (package `freemiele`) is the brand-neutral core,
 `crates/miele` (package `freemiele-miele`) talks to Miele, and `crates/cli` (package
