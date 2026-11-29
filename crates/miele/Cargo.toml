@@ -1,0 +1,15 @@
+[package]
+name = "freemiele-miele"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "freemiele_miele"
+
+[dependencies]
+freemiele = { path = "../core" }
+keyring.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true

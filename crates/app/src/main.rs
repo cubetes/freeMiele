@@ -1,10 +1,10 @@
 //! The freeMiele menu-bar app: a tray icon and a panel with one card per appliance.
 //! The coffee card can brew and switch the machine on or off. All Miele logic lives in the
-//! `freemiele` core.
+//! `freemiele-miele` crate.
 
 mod settings;
 
-use freemiele::{
+use freemiele_miele::{
     COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, NOT_LOGGED_IN,
     Outcome, Program, Rejected, Session, TUMBLE_DRYER, WASHERS_AND_DRYERS, activity, compartments,
     find_program, get, get_in, start_at,
@@ -173,7 +173,7 @@ fn card(id: &str, d: &Device) -> Card {
     let [h, m] = s.remaining_time;
     let left = (h + m > 0 && status != END).then(|| time_left(s.remaining_time));
     let mobile_off = s.remote_enable.full_remote_control && !s.remote_enable.mobile_start;
-    let attention = freemiele::needs_attention(d);
+    let attention = freemiele_miele::needs_attention(d);
     let kind = d.ident.kind.value_raw;
     // A fridge is "in use" all the time: that is its calm, normal state.
     let cooling = COOLERS.contains(&kind) && status == IN_USE;
@@ -207,7 +207,7 @@ fn card(id: &str, d: &Device) -> Card {
     let mut sub = if starts.is_some() {
         program.clone()
     } else if phase.is_some() || status == END {
-        match (program, freemiele::details(d)) {
+        match (program, freemiele_miele::details(d)) {
             (Some(p), Some(more)) => Some(format!("{p} · {more}")),
             (p, more) => p.or(more),
         }
@@ -220,7 +220,7 @@ fn card(id: &str, d: &Device) -> Card {
     } else {
         None
     };
-    if let Some(eco) = freemiele::eco_line(d) {
+    if let Some(eco) = freemiele_miele::eco_line(d) {
         sub = Some(sub.map_or(eco.clone(), |t| format!("{t} · {eco}")));
     }
     // Controls unless a drink is being made or the machine has a fault.
@@ -297,7 +297,7 @@ fn card(id: &str, d: &Device) -> Card {
         minutes_left: left.as_ref().map(|_| h * 60 + m),
         progress,
         coffee,
-        fault: s.signal_failure && freemiele::has_fault_text(kind),
+        fault: s.signal_failure && freemiele_miele::has_fault_text(kind),
         login: false,
         icon,
     }
@@ -489,7 +489,7 @@ fn watch(app: AppHandle) {
     match Session::load() {
         Ok(mut session) => {
             let mut seen: HashMap<String, (bool, bool)> = HashMap::new();
-            freemiele::watch(&mut session, move |devices, _| {
+            freemiele_miele::watch(&mut session, move |devices, _| {
                 if app.state::<Panel>().generation.load(Ordering::SeqCst) != mine {
                     return;
                 }
@@ -522,7 +522,7 @@ fn plain(e: Box<dyn std::error::Error>) -> String {
 
 /// Runs a Miele request off the main thread, with a fresh token. Errors come back as plain text.
 async fn miele<T: Send + 'static>(
-    f: impl FnOnce(&str) -> freemiele::Result<T> + Send + 'static,
+    f: impl FnOnce(&str) -> freemiele_miele::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     not_in_demo()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -552,9 +552,9 @@ async fn drinks(app: AppHandle, device_id: String) -> Result<Drinks, String> {
 async fn care(device_id: String) -> Result<Option<String>, String> {
     miele(move |token| {
         let f: FillingLevels = get(token, &format!("/devices/{device_id}/fillingLevels"))?;
-        Ok(freemiele::care_line(&f)
-            .or_else(|| freemiele::twin_dos_line(&f))
-            .or_else(|| freemiele::dishwasher_line(&f))
+        Ok(freemiele_miele::care_line(&f)
+            .or_else(|| freemiele_miele::twin_dos_line(&f))
+            .or_else(|| freemiele_miele::dishwasher_line(&f))
             .map(|line| line.trim().to_string()))
     })
     .await
@@ -563,7 +563,7 @@ async fn care(device_id: String) -> Result<Option<String>, String> {
 /// Miele's own text for a fault, if it gives one. Nothing on any error.
 #[tauri::command]
 async fn fault(device_id: String) -> Result<Option<String>, String> {
-    miele(move |token| Ok(freemiele::failure_line(token, &device_id))).await
+    miele(move |token| Ok(freemiele_miele::failure_line(token, &device_id))).await
 }
 
 /// What the card says once the machine has (or has not) shown the change.
@@ -581,7 +581,7 @@ fn said(outcome: Outcome, done: &str, failed: &str) -> String {
 #[tauri::command]
 async fn brew(device_id: String, program_id: u32, drink: String) -> Result<String, String> {
     miele(move |token| {
-        let outcome = freemiele::brew(token, &device_id, program_id)?;
+        let outcome = freemiele_miele::brew(token, &device_id, program_id)?;
         Ok(said(
             outcome,
             &format!("Making {drink}"),
@@ -595,7 +595,7 @@ async fn brew(device_id: String, program_id: u32, drink: String) -> Result<Strin
 async fn power(device_id: String, on: bool) -> Result<String, String> {
     miele(move |token| {
         let word = if on { "on" } else { "off" };
-        let outcome = freemiele::power(token, &device_id, on)?;
+        let outcome = freemiele_miele::power(token, &device_id, on)?;
         Ok(said(
             outcome,
             &format!("Turned {word}"),
@@ -768,7 +768,7 @@ async fn machine() -> Result<Option<Machine>, String> {
 #[tauri::command]
 async fn log_out(app: AppHandle) -> Result<(), String> {
     not_in_demo()?;
-    tauri::async_runtime::spawn_blocking(|| freemiele::logout().map_err(|e| e.to_string()))
+    tauri::async_runtime::spawn_blocking(|| freemiele_miele::logout().map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())??;
     app.state::<Panel>()
@@ -805,7 +805,7 @@ async fn log_in(
         *waiting = Some(cancel.clone());
     }
     let done = tauri::async_runtime::spawn_blocking(move || {
-        let code = freemiele::wait_for_login(
+        let code = freemiele_miele::wait_for_login(
             &client_id,
             |url| {
                 std::process::Command::new("open")

@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 clap_complete.workspace = true
-freemiele = { path = "../core" }
+freemiele-miele = { path = "../miele" }
 rpassword.workspace = true
 serde.workspace = true
 serde_json.workspace = true
