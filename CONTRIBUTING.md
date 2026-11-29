@@ -31,6 +31,10 @@ The code is a Cargo workspace: `crates/core` (package `freemiele`) is the brand-
   `fixtures/*.sample.json` with serial numbers replaced by zeros.
 - **Tests:** `cargo test` runs against the sample files, never the live API. New logic with a
   branch, a loop or a parser gets a small test.
+- **Golden tests:** the files in `fixtures/golden/` pin today's output for the sample files, so
+  a change to what people see cannot slip in unnoticed. To change that output on purpose, run
+  `UPDATE_GOLDEN=1 cargo test --workspace`, review the diff and commit it. `scripts/checks.sh`
+  fails if the tests change or add a golden file that is not committed.
 - **Keep it lean:** the smallest change that fully solves the problem. No new dependency for a
   few lines of code.
 - **Design:** use the freeMiele colours and type from [`design/`](design/). Never use Miele's

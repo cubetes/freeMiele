@@ -24,7 +24,9 @@ cargo test --workspace $skip
 
 # A missing golden file is written by the tests and would pass silently. Fail if any file
 # there was created or changed. An update that is committed leaves it clean, so it passes.
-if [[ -n "$(git status --porcelain -- fixtures/golden)" ]]; then
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "Not a git checkout: golden-file check skipped."
+elif [[ -n "$(git status --porcelain -- fixtures/golden)" ]]; then
   echo "Golden files changed or appeared: run the tests with UPDATE_GOLDEN=1 locally, check the diff, and commit them." >&2
   exit 1
 fi

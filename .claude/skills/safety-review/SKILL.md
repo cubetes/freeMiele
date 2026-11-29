@@ -1,6 +1,6 @@
 ---
 name: safety-review
-description: Adversarial review of a freeMiele change for the three ways it can hurt a user - an appliance acting unasked, a leaked login, a leaked serial number. Use before calling done any change that touches appliance commands (core `put`, `command`, `power`, `brew`, any PUT/POST), the Tauri commands that call them, login, tokens or the Keychain, the event stream, or files in fixtures/. Also use when the user says "safety review".
+description: Adversarial review of a freeMiele change for the three ways it can hurt a user - an appliance acting unasked, a leaked login, a leaked serial number. Use before calling done any change that touches appliance commands (the gate `freemiele::send` in crates/core/src/command.rs, a brand's `allowed` or `transmit`, Miele's `put`, `command`, `power`, `brew`, any PUT/POST), the Tauri commands that call them, login, tokens or the Keychain, the event stream, or files in fixtures/. Also use when the user says "safety review".
 ---
 
 # Safety review
@@ -14,6 +14,11 @@ function in full, plus every caller of it (`grep -rn <name> crates`).
 ## The three questions
 
 **1. Can an appliance act without the user asking, right now, for this?**
+- Every command goes through the gate `freemiele::send` in `crates/core/src/command.rs`. It calls
+  `Brand::allowed`, then `Brand::transmit`, and only `send` can create the `Checked` proof that
+  `transmit` needs.
+- Can anything reach a brand's `transmit`, or Miele's crate-private `power`/`brew`/`put`, without
+  going through `send`?
 - Which code paths reach `put` / `command` in `crates/miele/src/lib.rs`, or the Tauri commands
   `brew` and `power` in `crates/app/src/main.rs`? Trace each one back to a click or a typed command.
 - Retries, reconnects, loops, timers, event handlers, startup and settings changes must never send
