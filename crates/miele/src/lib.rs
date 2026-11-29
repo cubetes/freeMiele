@@ -248,7 +248,7 @@ pub fn confirmed(request: Request, state_after: &State) -> bool {
     }
 }
 
-pub fn put(token: &str, path: &str, body: serde_json::Value) -> Result<()> {
+fn put(token: &str, path: &str, body: serde_json::Value) -> Result<()> {
     let reply = reqwest::blocking::Client::new()
         .put(format!("{API}{path}"))
         .bearer_auth(token)
@@ -388,7 +388,7 @@ fn command(
 }
 
 /// Turn a device on or off.
-pub fn power(token: &str, id: &str, on: bool) -> Result<Outcome> {
+pub(crate) fn power(token: &str, id: &str, on: bool) -> Result<Outcome> {
     let (key, request) = if on {
         ("powerOn", Request::On)
     } else {
@@ -405,7 +405,7 @@ pub fn power(token: &str, id: &str, on: bool) -> Result<Outcome> {
 }
 
 /// Start a drink.
-pub fn brew(token: &str, id: &str, program_id: u32) -> Result<Outcome> {
+pub(crate) fn brew(token: &str, id: &str, program_id: u32) -> Result<Outcome> {
     let body = serde_json::json!({ "programId": program_id });
     command(token, id, "programs", body, Request::Brew, BREW_WAIT)
 }

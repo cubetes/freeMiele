@@ -95,20 +95,23 @@ impl Brand for Miele {
         MIELE
     }
 
-    /// Reads only: the device, and its actions for power. Never sends anything.
+    /// Reads only: the actions for power, the device for a drink. Never sends anything.
     fn allowed(&self, id: &ApplianceId, command: &Command) -> Result<(), Refusal> {
         // The read's own error names the device's address, so it is not shown.
         let unread =
             |_| Refusal("Couldn't check the appliance, so nothing was sent. Try again.".into());
         let path = format!("/devices/{}", id.0);
-        let d: Device = get(&self.token, &path).map_err(unread)?;
-        let actions = match command {
+        match command {
             Command::PowerOn | Command::PowerOff => {
-                Some(get::<Actions>(&self.token, &format!("{path}/actions")).map_err(unread)?)
+                let actions: Actions =
+                    get(&self.token, &format!("{path}/actions")).map_err(unread)?;
+                power_allowed(Some(&actions), *command == Command::PowerOn)
             }
-            Command::Brew { .. } => None,
-        };
-        allowed_for(&d, actions.as_ref(), command)
+            Command::Brew { .. } => {
+                let d: Device = get(&self.token, &path).map_err(unread)?;
+                allowed_for(&d, None, command)
+            }
+        }
     }
 
     fn transmit(&self, id: &ApplianceId, command: &Command, _: Checked) -> crate::Result<Outcome> {
@@ -123,25 +126,26 @@ impl Brand for Miele {
 /// May `command` go to this machine now? Power needs the machine to offer it (no list, no power);
 /// a drink needs Mobile Start switched on at the machine.
 fn allowed_for(d: &Device, actions: Option<&Actions>, command: &Command) -> Result<(), Refusal> {
-    let power = |on: bool| {
-        let offered = actions.is_some_and(|a| if on { a.power_on } else { a.power_off });
-        let word = if on { "on" } else { "off" };
-        match offered {
-            true => Ok(()),
-            false => Err(Refusal(format!(
-                "No appliance can be turned {word} right now (already {word}, or offline)."
-            ))),
-        }
-    };
     match command {
-        Command::PowerOn => power(true),
-        Command::PowerOff => power(false),
+        Command::PowerOn => power_allowed(actions, true),
+        Command::PowerOff => power_allowed(actions, false),
         Command::Brew { .. } if !d.state.remote_enable.mobile_start => Err(Refusal(format!(
             "{} won't start drinks remotely yet: turn on Mobile Start at the machine, then run this again.\n\
              (It seems to switch off after each drink, as a safety step.)",
             name(d)
         ))),
         Command::Brew { .. } => Ok(()),
+    }
+}
+
+/// Power needs only the machine's list of actions, so `allowed` does not read the device for it.
+fn power_allowed(actions: Option<&Actions>, on: bool) -> Result<(), Refusal> {
+    let word = if on { "on" } else { "off" };
+    match actions.is_some_and(|a| if on { a.power_on } else { a.power_off }) {
+        true => Ok(()),
+        false => Err(Refusal(format!(
+            "No appliance can be turned {word} right now (already {word}, or offline)."
+        ))),
     }
 }
 
