@@ -1067,6 +1067,24 @@ mod tests {
     ];
 
     #[test]
+    fn card_tone_agrees_with_status() {
+        for (name, json) in FIXTURES {
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            for (id, d) in sorted(&devices) {
+                let tone = card(id, d).tone;
+                let want = freemiele_miele::status(d).tone();
+                // The card's "attention" for mobile start off is a control hint, not a status.
+                let mobile_hint =
+                    tone == "attention" && want == "ready" && !freemiele_miele::needs_attention(d);
+                assert!(
+                    tone == want || mobile_hint,
+                    "{name} {id}: card {tone}, status {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn golden_cards() {
         for (name, json) in FIXTURES {
             let devices: Devices = serde_json::from_str(json).unwrap();

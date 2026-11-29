@@ -1,6 +1,8 @@
+mod brand;
 pub mod dataact;
 mod names;
 
+pub use brand::*;
 pub use freemiele::Sse;
 
 use reqwest::Url;
