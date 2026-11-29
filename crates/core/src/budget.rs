@@ -25,7 +25,15 @@ pub const HOME_CONNECT: Limits = Limits {
     failure_pause_secs: 600,
 };
 
+/// Home Connect publishes its limit "per day" and does not say it is a rolling 24 hours.
+/// We count the fixed UTC day, the plain reading of that. If their day were rolling,
+/// a full day before midnight and a full day after could meet; we accept that reading.
 const DAY: u64 = 86_400;
+
+/// 90 % of a limit, rounded down, and never 0.
+fn margin(n: u32) -> u32 {
+    ((u64::from(n) * 9 / 10) as u32).max(1)
+}
 
 /// Not allowed yet: try again at `until` (seconds since 1970). `why` is short and plain.
 #[derive(Debug, PartialEq)]
@@ -34,7 +42,7 @@ pub struct Wait {
     pub why: &'static str,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct Budget {
     day: u64,
     day_count: u32,
@@ -50,11 +58,17 @@ pub struct Budget {
 impl Budget {
     /// Pulls every stored time back into range, so a clock that jumped back
     /// (or a damaged file) can never keep us waiting for long.
+    ///
+    /// A clock that went back is settled the careful way for that moment: counts are
+    /// kept and moved to now. When the clock comes forward again, those moved times
+    /// can age out early and let a burst through. Only a broken clock does that, so
+    /// we accept it.
     fn settle(&mut self, now: u64) {
         self.bucket_at = self.bucket_at.min(now);
         for t in self.minute.iter_mut() {
             *t = (*t).min(now); // keeps the count, which is the careful choice
         }
+        self.minute.make_contiguous().sort_unstable(); // oldest first, even from a hand-edited file
         self.failed_at = self.failed_at.min(now);
         self.blocked_until = self.blocked_until.min(now.saturating_add(DAY));
         let today = now / DAY;
@@ -65,21 +79,37 @@ impl Budget {
         self.day = today;
     }
 
-    /// Counts the request and returns Ok when allowed, else says when to try again.
-    pub fn check(&mut self, limits: &Limits, now: u64) -> Result<(), Wait> {
+    /// Settles the times, then puts every count back in range for these limits.
+    /// After this, a check a day later always passes, whatever the file held.
+    fn fit(&mut self, limits: &Limits, now: u64) {
         self.settle(now);
-        let wait = |until: u64, why| Wait {
-            until: until.min(now.saturating_add(DAY)),
-            why,
-        };
-        let margin = |n: u32| ((u64::from(n) * 9 / 10) as u32).max(1); // 90 %, rounded down
-
+        self.bucket = self.bucket.min(limits.burst);
+        self.day_count = self.day_count.min(margin(limits.per_day));
+        let most = margin(limits.per_minute) as usize;
+        while self.minute.len() > most
+            || self
+                .minute
+                .front()
+                .is_some_and(|t| t.saturating_add(60) <= now)
+        {
+            self.minute.pop_front();
+        }
         // One failure short of the vendor's own limit: pause, and start the streak again.
         if self.failures >= limits.failures_in_a_row.saturating_sub(1).max(1) {
             self.failures = 0;
             let until = self.failed_at.saturating_add(limits.failure_pause_secs);
             self.block(until, true, now);
         }
+    }
+
+    /// Counts the request and returns Ok when allowed, else says when to try again.
+    /// A refusal counts nothing.
+    pub fn check(&mut self, limits: &Limits, now: u64) -> Result<(), Wait> {
+        self.fit(limits, now);
+        let wait = |until: u64, why| Wait {
+            until: until.min(now.saturating_add(DAY)),
+            why,
+        };
         if self.blocked_until > now {
             let why = if self.blocked_by_failures {
                 "several requests failed in a row"
@@ -92,13 +122,6 @@ impl Budget {
             let next_day = (now / DAY).saturating_add(1).saturating_mul(DAY);
             return Err(wait(next_day, "the daily limit is nearly used up"));
         }
-        while self
-            .minute
-            .front()
-            .is_some_and(|t| t.saturating_add(60) <= now)
-        {
-            self.minute.pop_front();
-        }
         if self.minute.len() >= margin(limits.per_minute) as usize {
             let first = self.minute.front().copied().unwrap_or(now);
             return Err(wait(
@@ -106,7 +129,8 @@ impl Budget {
                 "too many requests this minute",
             ));
         }
-        // Leaky bucket: holds `burst`, drains `per_second` each second.
+        // Leaky bucket: holds `burst`, drains `per_second` each second. fit() keeps
+        // the level at most `burst` and `bucket_at` at most now.
         let drained = (now - self.bucket_at).saturating_mul(u64::from(limits.per_second));
         let level = u64::from(self.bucket).saturating_sub(drained);
         if level + 1 > u64::from(limits.burst) {
@@ -332,6 +356,61 @@ mod tests {
         assert!(b.check(&HOME_CONNECT, T + 61).is_ok());
     }
 
+    fn json(b: &Budget) -> String {
+        serde_json::to_string(b).unwrap()
+    }
+
+    /// Saved states a damaged or hand-edited file could hold, one bad field at a time,
+    /// and one with every field bad.
+    fn damaged(now: u64) -> Vec<String> {
+        let max = u64::MAX;
+        let many = vec![max; 10_000];
+        let fields: Vec<(&str, serde_json::Value)> = vec![
+            ("bucket", u32::MAX.into()),
+            ("bucket_at", max.into()),
+            ("day", max.into()),
+            ("day_count", u32::MAX.into()),
+            ("minute", many.clone().into()),
+            ("failures", u32::MAX.into()),
+            ("failed_at", max.into()),
+            ("blocked_until", max.into()),
+        ];
+        let base = || {
+            let mut v = serde_json::to_value(Budget::default()).unwrap();
+            v["day"] = (now / DAY).into(); // so a huge day_count counts for today
+            v
+        };
+        let mut all = base();
+        let mut out: Vec<String> = fields
+            .into_iter()
+            .map(|(k, x)| {
+                all[k] = x.clone();
+                let mut v = base();
+                v[k] = x;
+                v.to_string()
+            })
+            .collect();
+        out.push(all.to_string());
+        out
+    }
+
+    #[test]
+    fn damaged_state_never_blocks_past_a_day() {
+        // A day reset needs no extra time: now + DAY is always a later UTC day.
+        let p = temp_path("damaged");
+        for (i, state) in damaged(T).iter().enumerate() {
+            std::fs::write(&p, state).unwrap();
+            let mut b = Budget::load(&p);
+            if let Err(w) = b.check(&HOME_CONNECT, T) {
+                assert!(w.until <= T + DAY, "case {i}");
+            }
+            assert!(b.check(&HOME_CONNECT, T + DAY).is_ok(), "case {i}");
+            assert!(b.bucket <= HOME_CONNECT.burst, "case {i}");
+            assert!(b.minute.len() <= 45, "case {i}");
+        }
+        std::fs::remove_file(&p).unwrap();
+    }
+
     #[test]
     fn never_panics_and_never_blocks_long() {
         let mut seed: u64 = 12345;
@@ -343,6 +422,7 @@ mod tests {
         };
         let mut b = Budget::default();
         let mut base = T;
+        let mut errs = 0;
         for step in 0..5_000 {
             let r = next();
             let jump = next() % (30 * DAY);
@@ -359,6 +439,11 @@ mod tests {
                 (1, s) if s != 4_999 => u64::MAX,
                 _ => base,
             };
+            if r % 97 == 0 {
+                let states = damaged(now);
+                let pick = &states[next() as usize % states.len()];
+                b = serde_json::from_str(pick).unwrap();
+            }
             if r % 3 == 0 {
                 let retry = if r % 7 == 0 {
                     Some(next() % 2_000_000_000)
@@ -366,10 +451,21 @@ mod tests {
                     None
                 };
                 b.record(r % 5 == 0, retry, now);
-            } else if let Err(w) = b.check(&HOME_CONNECT, now) {
-                assert!(w.until <= now.saturating_add(DAY), "step {step}");
+            } else {
+                let mut want = b.clone();
+                want.fit(&HOME_CONNECT, now);
+                if b.check(&HOME_CONNECT, now).is_err() {
+                    errs += 1;
+                    assert_eq!(json(&b), json(&want), "a refusal counted, step {step}");
+                }
+            }
+            // Whatever happened, a day later is free. Near u64::MAX the clock cannot
+            // move a day forward, so those few steps are skipped.
+            if let Some(later) = now.checked_add(DAY) {
+                assert!(b.clone().check(&HOME_CONNECT, later).is_ok(), "step {step}");
             }
         }
+        assert!(errs > 100, "the walk should hit many refusals, got {errs}");
         assert!(b.check(&HOME_CONNECT, base + DAY + 61).is_ok());
     }
 
