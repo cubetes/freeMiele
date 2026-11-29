@@ -67,6 +67,7 @@ impl Budget {
                 self.failed_at.saturating_add(limits.failure_pause_secs),
                 true,
             );
+            self.blocked_until = self.blocked_until.min(cap);
         }
         if self.blocked_until > now {
             let why = if self.blocked_by_failures {
@@ -77,12 +78,17 @@ impl Budget {
             return Err(wait(self.blocked_until, why));
         }
         let today = now / DAY;
-        if today > self.day {
+        if today < self.day {
+            self.day = today; // the clock went back: keep the count, the next day resets it
+        } else if today > self.day {
             self.day = today;
             self.day_count = 0;
         }
         if self.day_count >= margin(limits.per_day) {
-            return Err(wait((today + 1) * DAY, "the daily limit is nearly used up"));
+            return Err(wait(
+                today.saturating_add(1).saturating_mul(DAY),
+                "the daily limit is nearly used up",
+            ));
         }
         while self
             .minute
@@ -104,7 +110,7 @@ impl Budget {
         if level + 1 > u64::from(limits.burst) {
             let over = level + 1 - u64::from(limits.burst);
             let secs = over.div_ceil(u64::from(limits.per_second.max(1)));
-            return Err(wait(now + secs, "too many requests at once"));
+            return Err(wait(now.saturating_add(secs), "too many requests at once"));
         }
         self.bucket = (level + 1) as u32;
         self.bucket_at = self.bucket_at.max(now);
@@ -291,17 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn clock_going_back_does_not_block_forever() {
-        let mut b = Budget::default();
-        for i in 0..45 {
-            b.check(&HOME_CONNECT, T + 3600 + i / 10).unwrap();
-        }
-        b.record(false, Some(1_000_000_000), T + 3600);
-        let w = b.check(&HOME_CONNECT, T).unwrap_err();
-        assert!(w.until > T && w.until <= T + 86_400);
-    }
-
-    #[test]
     fn clock_jumping_back_gives_a_safe_wait() {
         let mut b = Budget::default();
         for i in 0..45 {
@@ -319,5 +314,30 @@ mod tests {
         b.record(false, Some(1_000_000_000), T);
         assert!(b.check(&HOME_CONNECT, T + 1).is_err());
         assert!(b.check(&HOME_CONNECT, T + 86_401).is_ok());
+    }
+
+    #[test]
+    fn day_count_after_clock_back_frees_within_a_day() {
+        let mut b = Budget::default();
+        for i in 0..900u64 {
+            b.check(&HOME_CONNECT, T + 3 * DAY + i * 5).unwrap();
+        }
+        let w = b.check(&HOME_CONNECT, T).unwrap_err();
+        assert!(w.until <= T + DAY);
+        assert!(b.check(&HOME_CONNECT, (T / DAY + 1) * DAY).is_ok());
+    }
+
+    #[test]
+    fn failure_pause_never_reaches_past_a_day() {
+        let long = Limits {
+            failure_pause_secs: 10 * DAY,
+            ..HOME_CONNECT
+        };
+        let mut b = Budget::default();
+        for _ in 0..9 {
+            b.record(false, None, T);
+        }
+        assert_eq!(b.check(&long, T).unwrap_err().until, T + DAY);
+        assert!(b.blocked_until <= T + DAY);
     }
 }
