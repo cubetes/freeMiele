@@ -3,7 +3,7 @@ pub mod dataact;
 mod names;
 
 pub use brand::*;
-pub use freemiele::Sse;
+pub use freemiele::{Outcome, Result, Sse};
 
 use reqwest::Url;
 use serde::de::DeserializeOwned;
@@ -16,8 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const API: &str = "https://api.mcs3.miele.com/v1";
 const AUTH: &str = "https://auth.domestic.miele-iot.com/partner/realms/mcs/protocol/openid-connect";
@@ -340,16 +338,6 @@ fn redact_long_numbers(s: &str) -> String {
         }
     }
     out
-}
-
-/// How a power or brew command ended, judged by what the machine reports, not by Miele's reply.
-#[derive(Debug, PartialEq)]
-pub enum Outcome {
-    Done,
-    /// Miele answered 5xx, but the machine did it.
-    DoneDespiteServerError,
-    /// Miele answered, but the machine never showed the change (e.g. empty water tank).
-    NotConfirmed,
 }
 
 /// Wait for the machine to show the change: `states` are readings taken in turn, newest last.

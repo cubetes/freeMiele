@@ -1,10 +1,11 @@
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
+use freemiele::{ApplianceId, Command};
 use freemiele_miele::dataact::{self, Appliance, Consumption, Refused, Run};
 use freemiele_miele::{
     Actions, CARE_SCHEDULE, COFFEE_MACHINE, DISHWASHER, Device, Devices, FillingLevels, LastRun,
-    Outcome, Program, Result, Session, WASHERS_AND_DRYERS, care_line, choose, dishwasher_line, get,
-    get_in, history_line, name, twin_dos_line, utc_offset,
+    Miele, Outcome, Program, Result, Session, WASHERS_AND_DRYERS, care_line, choose,
+    dishwasher_line, get, get_in, history_line, name, twin_dos_line, utc_offset,
 };
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::AtomicBool;
@@ -361,7 +362,12 @@ fn power(on: bool, device: Option<&str>) -> Result<()> {
     }
     let (id, d) = choose(&candidates, device)?;
     let word = if on { "on" } else { "off" };
-    let outcome = freemiele_miele::power(&token, id, on)?;
+    let command = if on {
+        Command::PowerOn
+    } else {
+        Command::PowerOff
+    };
+    let outcome = freemiele::send(&Miele::new(token), &ApplianceId(id.into()), command)?;
     if outcome == Outcome::NotConfirmed {
         return Err(format!("The machine didn't turn {word}. Check its display.").into());
     }
@@ -401,15 +407,12 @@ fn brew(device: Option<&str>, drink: &str) -> Result<()> {
         println!("{} can make: {}", name(d), names.join(", "));
         return Ok(());
     };
-    if !d.state.remote_enable.mobile_start {
-        return Err(format!(
-            "{} won't start drinks remotely yet: turn on Mobile Start at the machine, then run this again.\n\
-             (It seems to switch off after each drink, as a safety step.)",
-            name(d)
-        )
-        .into());
-    }
-    let outcome = freemiele_miele::brew(&token, id, p.program_id)?;
+    // The safety check says why when Mobile Start is off.
+    let command = Command::Brew {
+        programme: p.program_id,
+        name: p.program.clone(),
+    };
+    let outcome = freemiele::send(&Miele::new(token), &ApplianceId(id.into()), command)?;
     if outcome == Outcome::NotConfirmed {
         return Err("The machine didn't start the drink. Check its display: water tank, beans or drip tray.".into());
     }

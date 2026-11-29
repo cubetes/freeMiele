@@ -1,8 +1,9 @@
 //! Miele's data, mapped onto the shared appliance model.
 
-use crate::{COFFEE_MACHINE, DISHWASHER, TUMBLE_DRYER};
-use crate::{COOLERS, Device, activity, name, needs_attention, status_line};
-use freemiele::{ApplianceId, BrandId, Kind, Snapshot, Status};
+use crate::{Actions, COFFEE_MACHINE, DISHWASHER, TUMBLE_DRYER};
+use crate::{COOLERS, Device, activity, get, name, needs_attention, status_line};
+use freemiele::{ApplianceId, Brand, BrandId, Checked, Command, Kind, Outcome, Refusal};
+use freemiele::{Snapshot, Status};
 
 pub const MIELE: BrandId = BrandId("miele");
 
@@ -78,10 +79,77 @@ pub fn snapshot(id: &str, d: &Device) -> Snapshot {
     }
 }
 
+/// Miele as a brand: every command is checked against the machine's state right before it is sent.
+pub struct Miele {
+    token: String,
+}
+
+impl Miele {
+    pub fn new(token: String) -> Self {
+        Miele { token }
+    }
+}
+
+impl Brand for Miele {
+    fn id(&self) -> BrandId {
+        MIELE
+    }
+
+    /// Reads only: the device, and its actions for power. Never sends anything.
+    fn allowed(&self, id: &ApplianceId, command: &Command) -> Result<(), Refusal> {
+        // The read's own error names the device's address, so it is not shown.
+        let unread =
+            |_| Refusal("Couldn't check the appliance, so nothing was sent. Try again.".into());
+        let path = format!("/devices/{}", id.0);
+        let d: Device = get(&self.token, &path).map_err(unread)?;
+        let actions = match command {
+            Command::PowerOn | Command::PowerOff => {
+                Some(get::<Actions>(&self.token, &format!("{path}/actions")).map_err(unread)?)
+            }
+            Command::Brew { .. } => None,
+        };
+        allowed_for(&d, actions.as_ref(), command)
+    }
+
+    fn transmit(&self, id: &ApplianceId, command: &Command, _: Checked) -> crate::Result<Outcome> {
+        match command {
+            Command::PowerOn => crate::power(&self.token, &id.0, true),
+            Command::PowerOff => crate::power(&self.token, &id.0, false),
+            Command::Brew { programme, .. } => crate::brew(&self.token, &id.0, *programme),
+        }
+    }
+}
+
+/// May `command` go to this machine now? Power needs the machine to offer it (no list, no power);
+/// a drink needs Mobile Start switched on at the machine.
+fn allowed_for(d: &Device, actions: Option<&Actions>, command: &Command) -> Result<(), Refusal> {
+    let power = |on: bool| {
+        let offered = actions.is_some_and(|a| if on { a.power_on } else { a.power_off });
+        let word = if on { "on" } else { "off" };
+        match offered {
+            true => Ok(()),
+            false => Err(Refusal(format!(
+                "No appliance can be turned {word} right now (already {word}, or offline)."
+            ))),
+        }
+    };
+    match command {
+        Command::PowerOn => power(true),
+        Command::PowerOff => power(false),
+        Command::Brew { .. } if !d.state.remote_enable.mobile_start => Err(Refusal(format!(
+            "{} won't start drinks remotely yet: turn on Mobile Start at the machine, then run this again.\n\
+             (It seems to switch off after each drink, as a safety step.)",
+            name(d)
+        ))),
+        Command::Brew { .. } => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Devices;
+    use crate::{Actions, Devices};
+    use freemiele::Command;
 
     const FIXTURES: [(&str, &str); 5] = [
         (
@@ -182,5 +250,73 @@ mod tests {
                 assert_eq!(s.brand, MIELE);
             }
         }
+    }
+
+    fn coffee_machine(mobile_start: bool) -> Device {
+        let mut m: Devices =
+            serde_json::from_str(include_str!("../../../fixtures/devices.sample.json")).unwrap();
+        let mut d = m.remove("000123456789").unwrap();
+        d.state.remote_enable.mobile_start = mobile_start;
+        d
+    }
+
+    fn flat_white() -> Command {
+        Command::Brew {
+            programme: 24012,
+            name: "Flat white".into(),
+        }
+    }
+
+    #[test]
+    fn brew_refused_when_mobile_start_off() {
+        let e = allowed_for(&coffee_machine(false), None, &flat_white()).unwrap_err();
+        assert_eq!(
+            e.0,
+            "CM6160 Coffee Machine won't start drinks remotely yet: turn on Mobile Start at the \
+             machine, then run this again.\n(It seems to switch off after each drink, as a safety step.)"
+        );
+    }
+
+    #[test]
+    fn brew_allowed_when_mobile_start_on() {
+        assert_eq!(
+            allowed_for(&coffee_machine(true), None, &flat_white()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn power_on_refused_when_not_offered() {
+        let d = coffee_machine(true);
+        let off_only = Actions {
+            power_on: false,
+            power_off: true,
+        };
+        let e = allowed_for(&d, Some(&off_only), &Command::PowerOn).unwrap_err();
+        assert_eq!(
+            e.0,
+            "No appliance can be turned on right now (already on, or offline)."
+        );
+        // Without the appliance's list of actions, power is never sent.
+        let e = allowed_for(&d, None, &Command::PowerOff).unwrap_err();
+        assert_eq!(
+            e.0,
+            "No appliance can be turned off right now (already off, or offline)."
+        );
+    }
+
+    #[test]
+    fn power_off_allowed_when_offered() {
+        let d = coffee_machine(false);
+        let off_only = Actions {
+            power_on: false,
+            power_off: true,
+        };
+        assert_eq!(allowed_for(&d, Some(&off_only), &Command::PowerOff), Ok(()));
+        // The sample offers on, not off.
+        let sample: Actions =
+            serde_json::from_str(include_str!("../../../fixtures/actions.sample.json")).unwrap();
+        assert_eq!(allowed_for(&d, Some(&sample), &Command::PowerOn), Ok(()));
+        assert!(allowed_for(&d, Some(&sample), &Command::PowerOff).is_err());
     }
 }

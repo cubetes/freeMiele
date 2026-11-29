@@ -10,6 +10,7 @@ name = "freemiele-app"
 path = "src/main.rs"
 
 [dependencies]
+freemiele = { path = "../core" }
 freemiele-miele = { path = "../miele" }
 serde.workspace = true
 serde_json.workspace = true

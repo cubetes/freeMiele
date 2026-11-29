@@ -1313,6 +1313,7 @@ dependencies = [
 name = "freemiele-app"
 version = "0.4.0"
 dependencies = [
+ "freemiele",
  "freemiele-miele",
  "serde",
  "serde_json",
@@ -1328,6 +1329,7 @@ version = "0.4.0"
 dependencies = [
  "clap",
  "clap_complete",
+ "freemiele",
  "freemiele-miele",
  "rpassword",
  "serde",

@@ -4,8 +4,9 @@
 
 mod settings;
 
+use freemiele::{ApplianceId, Command};
 use freemiele_miele::{
-    COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, NOT_LOGGED_IN,
+    COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, Miele, NOT_LOGGED_IN,
     Outcome, Program, Rejected, Session, TUMBLE_DRYER, WASHERS_AND_DRYERS, activity, compartments,
     find_program, get, get_in, start_at,
 };
@@ -581,7 +582,16 @@ fn said(outcome: Outcome, done: &str, failed: &str) -> String {
 #[tauri::command]
 async fn brew(device_id: String, program_id: u32, drink: String) -> Result<String, String> {
     miele(move |token| {
-        let outcome = freemiele_miele::brew(token, &device_id, program_id)?;
+        // Refused (e.g. Mobile Start off): the reason shows on the card.
+        let command = Command::Brew {
+            programme: program_id,
+            name: drink.clone(),
+        };
+        let outcome = freemiele::send(
+            &Miele::new(token.into()),
+            &ApplianceId(device_id),
+            command,
+        )?;
         Ok(said(
             outcome,
             &format!("Making {drink}"),
@@ -595,7 +605,12 @@ async fn brew(device_id: String, program_id: u32, drink: String) -> Result<Strin
 async fn power(device_id: String, on: bool) -> Result<String, String> {
     miele(move |token| {
         let word = if on { "on" } else { "off" };
-        let outcome = freemiele_miele::power(token, &device_id, on)?;
+        let command = if on {
+            Command::PowerOn
+        } else {
+            Command::PowerOff
+        };
+        let outcome = freemiele::send(&Miele::new(token.into()), &ApplianceId(device_id), command)?;
         Ok(said(
             outcome,
             &format!("Turned {word}"),
