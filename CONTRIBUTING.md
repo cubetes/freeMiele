@@ -19,8 +19,9 @@ by Miele.
    their own; never share them. Self-registered keys are for personal, non-commercial use.
 3. `cargo run -p freemiele-cli -- login`, then `cargo run -p freemiele-cli -- status`.
 
-The code is a Cargo workspace: `crates/core` (package `freemiele`) is the brand-neutral core, `crates/miele` (package
-`freemiele-miele`) talks to Miele, and `crates/cli` (package `freemiele-cli`) is the `miele` command. Test fixtures live in `fixtures/`.
+The code is a Cargo workspace: `crates/core` (package `freemiele`) is the brand-neutral core,
+`crates/miele` (package `freemiele-miele`) talks to Miele, and `crates/cli` (package
+`freemiele-cli`) is the `miele` command. Test fixtures live in `fixtures/`.
 
 ## Rules
 

@@ -14,7 +14,7 @@ function in full, plus every caller of it (`grep -rn <name> crates`).
 ## The three questions
 
 **1. Can an appliance act without the user asking, right now, for this?**
-- Which code paths reach `put` / `command` in `crates/core/src/lib.rs`, or the Tauri commands
+- Which code paths reach `put` / `command` in `crates/miele/src/lib.rs`, or the Tauri commands
   `brew` and `power` in `crates/app/src/main.rs`? Trace each one back to a click or a typed command.
 - Retries, reconnects, loops, timers, event handlers, startup and settings changes must never send
   a command. A retry after an error must not repeat a command that may already have worked.
