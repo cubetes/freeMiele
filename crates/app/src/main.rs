@@ -4,7 +4,7 @@
 
 mod settings;
 
-use freemiele::{ApplianceId, Command};
+use freemiele::{ApplianceId, Command, ProgrammeKey};
 use freemiele_miele::{
     COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, Miele, NOT_LOGGED_IN,
     Outcome, Program, Rejected, Session, TUMBLE_DRYER, WASHERS_AND_DRYERS, activity, compartments,
@@ -584,7 +584,7 @@ async fn brew(device_id: String, program_id: u32, drink: String) -> Result<Strin
     miele(move |token| {
         // Refused (e.g. Mobile Start off): the reason shows on the card.
         let command = Command::Brew {
-            programme: program_id,
+            programme: ProgrammeKey(program_id.to_string()),
             name: drink.clone(),
         };
         let outcome = freemiele::send(

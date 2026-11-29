@@ -15,7 +15,10 @@ pub struct Limits {
     pub failure_pause_secs: u64,
 }
 
-/// Home Connect's published limits.
+/// Home Connect's published request limits. These are the limits on requests only. Home Connect
+/// also limits token refreshes (100 a day) and programme starts and stops (5 a minute each);
+/// Carbon budgets those separately. Before two processes (the command line and the app) share
+/// one budget file, loading, checking and saving it must become one locked step.
 pub const HOME_CONNECT: Limits = Limits {
     per_second: 10,
     burst: 20,

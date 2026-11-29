@@ -1,6 +1,6 @@
 //! One safety gate for every command: a brand checks a command before it can send it.
 
-use crate::{ApplianceId, BrandId};
+use crate::{ApplianceId, BrandId, ProgrammeKey};
 use std::fmt;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -20,9 +20,9 @@ pub enum Outcome {
 pub enum Command {
     PowerOn,
     PowerOff,
-    /// Start a drink: the brand's programme number and the drink's name.
+    /// Start a drink: the brand's key for the programme and the drink's name.
     Brew {
-        programme: u32,
+        programme: ProgrammeKey,
         name: String,
     },
 }
@@ -44,7 +44,9 @@ impl std::error::Error for Refusal {}
 pub struct Checked(());
 
 /// An appliance brand. `allowed` may read, never act; `transmit` acts, and needs the proof.
-pub trait Brand {
+/// A brand may be shared between threads, and every method takes `&self`. So a brand that must
+/// refresh its tokens or spend a call budget keeps that state inside itself, behind a `Mutex`.
+pub trait Brand: Send + Sync {
     fn id(&self) -> BrandId;
     fn allowed(&self, id: &ApplianceId, command: &Command) -> std::result::Result<(), Refusal>;
     fn transmit(&self, id: &ApplianceId, command: &Command, proof: Checked) -> Result<Outcome>;
@@ -59,12 +61,12 @@ pub fn send(brand: &dyn Brand, id: &ApplianceId, command: Command) -> Result<Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     /// A brand that never talks to a machine: it refuses or records.
     struct FakeBrand {
         refuse: Option<String>,
-        transmitted: RefCell<Vec<Command>>,
+        transmitted: Mutex<Vec<Command>>,
     }
 
     impl Brand for FakeBrand {
@@ -78,7 +80,7 @@ mod tests {
             }
         }
         fn transmit(&self, _: &ApplianceId, command: &Command, _: Checked) -> Result<Outcome> {
-            self.transmitted.borrow_mut().push(command.clone());
+            self.transmitted.lock().unwrap().push(command.clone());
             Ok(Outcome::Done)
         }
     }
@@ -91,10 +93,10 @@ mod tests {
     fn refused_command_is_never_transmitted() {
         let brand = FakeBrand {
             refuse: Some("Not now.".into()),
-            transmitted: RefCell::new(Vec::new()),
+            transmitted: Mutex::new(Vec::new()),
         };
         let command = Command::Brew {
-            programme: 24012,
+            programme: ProgrammeKey("24012".into()),
             name: "Flat white".into(),
         };
         let e = send(&brand, &id(), command).unwrap_err();
@@ -103,19 +105,19 @@ mod tests {
             e.downcast_ref::<Refusal>(),
             Some(&Refusal("Not now.".into()))
         );
-        assert!(brand.transmitted.borrow().is_empty());
+        assert!(brand.transmitted.lock().unwrap().is_empty());
     }
 
     #[test]
     fn allowed_command_is_transmitted_once() {
         let brand = FakeBrand {
             refuse: None,
-            transmitted: RefCell::new(Vec::new()),
+            transmitted: Mutex::new(Vec::new()),
         };
         assert_eq!(
             send(&brand, &id(), Command::PowerOn).unwrap(),
             Outcome::Done
         );
-        assert_eq!(*brand.transmitted.borrow(), [Command::PowerOn]);
+        assert_eq!(*brand.transmitted.lock().unwrap(), [Command::PowerOn]);
     }
 }

@@ -128,7 +128,10 @@ impl Brand for Miele {
         match command {
             Command::PowerOn => crate::power(&self.token, &id.0, true),
             Command::PowerOff => crate::power(&self.token, &id.0, false),
-            Command::Brew { programme, .. } => crate::brew(&self.token, &id.0, *programme),
+            // `allowed` has matched the key to a number on the machine's list.
+            Command::Brew { programme, .. } => {
+                crate::brew(&self.token, &id.0, programme.0.parse()?)
+            }
         }
     }
 }
@@ -153,7 +156,7 @@ fn allowed_for(
         Command::Brew { programme, .. }
             if !programs
                 .iter()
-                .any(|p| p.program_id == *programme && !p.program.is_empty()) =>
+                .any(|p| p.program_id.to_string() == programme.0 && !p.program.is_empty()) =>
         {
             Err(Refusal(format!(
                 "{} doesn't offer that drink right now. Pick one from its list.",
@@ -180,7 +183,7 @@ fn power_allowed(d: &Device, actions: Option<&Actions>, on: bool) -> Result<(), 
 mod tests {
     use super::*;
     use crate::{Actions, Devices};
-    use freemiele::Command;
+    use freemiele::{Command, ProgrammeKey};
 
     const FIXTURES: [(&str, &str); 5] = [
         (
@@ -309,19 +312,16 @@ mod tests {
     }
 
     fn flat_white() -> Command {
-        Command::Brew {
-            programme: 24012,
-            name: "Flat white".into(),
-        }
+        brew("24012")
     }
 
     fn menu() -> Vec<Program> {
         serde_json::from_str(include_str!("../../../fixtures/programs.sample.json")).unwrap()
     }
 
-    fn brew(programme: u32) -> Command {
+    fn brew(programme: &str) -> Command {
         Command::Brew {
-            programme,
+            programme: ProgrammeKey(programme.into()),
             name: "Flat white".into(),
         }
     }
@@ -332,15 +332,20 @@ mod tests {
         let no_drink =
             "CM6160 Coffee Machine doesn't offer that drink right now. Pick one from its list.";
         // Listed and named.
-        assert_eq!(allowed_for(&d, None, &menu(), &brew(24012)), Ok(()));
+        assert_eq!(allowed_for(&d, None, &menu(), &brew("24012")), Ok(()));
         // Not on the list.
-        let e = allowed_for(&d, None, &menu(), &brew(99999)).unwrap_err();
+        let e = allowed_for(&d, None, &menu(), &brew("99999")).unwrap_err();
         assert_eq!(e.0, no_drink);
         // On the list, but without a name: it must not start by accident.
-        let e = allowed_for(&d, None, &menu(), &brew(24050)).unwrap_err();
+        let e = allowed_for(&d, None, &menu(), &brew("24050")).unwrap_err();
         assert_eq!(e.0, no_drink);
+        // A key that is not one of Miele's numbers, or is written another way.
+        for key in ["flat white", "", "024012", "+24012"] {
+            let e = allowed_for(&d, None, &menu(), &brew(key)).unwrap_err();
+            assert_eq!(e.0, no_drink, "{key:?}");
+        }
         // No list at all.
-        let e = allowed_for(&d, None, &[], &brew(24012)).unwrap_err();
+        let e = allowed_for(&d, None, &[], &brew("24012")).unwrap_err();
         assert_eq!(e.0, no_drink);
     }
 

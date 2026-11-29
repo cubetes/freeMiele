@@ -409,7 +409,7 @@ fn brew(device: Option<&str>, drink: &str) -> Result<()> {
     };
     // The safety check says why when Mobile Start is off.
     let command = Command::Brew {
-        programme: p.program_id,
+        programme: freemiele::ProgrammeKey(p.program_id.to_string()),
         name: p.program.clone(),
     };
     let outcome = freemiele::send(&Miele::new(token), &ApplianceId(id.into()), command)?;

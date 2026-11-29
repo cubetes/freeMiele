@@ -16,6 +16,10 @@ impl fmt::Debug for ApplianceId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BrandId(pub &'static str);
 
+/// A brand's own key for a programme, e.g. a drink: a number for Miele, a text for Home Connect.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ProgrammeKey(pub String);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     CoffeeMachine,
