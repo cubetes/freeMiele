@@ -1,7 +1,7 @@
 //! Miele's data, mapped onto the shared appliance model.
 
-use crate::{Actions, COFFEE_MACHINE, DISHWASHER, TUMBLE_DRYER};
-use crate::{COOLERS, Device, activity, get, name, needs_attention, status_line};
+use crate::{Actions, COFFEE_MACHINE, DISHWASHER, Program, TUMBLE_DRYER};
+use crate::{COOLERS, Device, activity, get, get_in, name, needs_attention, status_line};
 use freemiele::{ApplianceId, Brand, BrandId, Checked, Command, Kind, Outcome, Refusal};
 use freemiele::{Snapshot, Status};
 
@@ -95,7 +95,8 @@ impl Brand for Miele {
         MIELE
     }
 
-    /// Reads only: the actions for power, the device for a drink. Never sends anything.
+    /// Reads only: the actions for power, the device and its list of drinks for a drink. Never sends
+    /// anything.
     fn allowed(&self, id: &ApplianceId, command: &Command) -> Result<(), Refusal> {
         // The read's own error names the device's address, so it is not shown.
         let unread =
@@ -109,7 +110,10 @@ impl Brand for Miele {
             }
             Command::Brew { .. } => {
                 let d: Device = get(&self.token, &path).map_err(unread)?;
-                allowed_for(&d, None, command)
+                // In English, as everywhere drinks are listed.
+                let programs: Vec<Program> =
+                    get_in(&self.token, &format!("{path}/programs"), "en").map_err(unread)?;
+                allowed_for(&d, None, &programs, command)
             }
         }
     }
@@ -123,9 +127,15 @@ impl Brand for Miele {
     }
 }
 
-/// May `command` go to this machine now? Power needs the machine to offer it (no list, no power);
-/// a drink needs Mobile Start switched on at the machine.
-fn allowed_for(d: &Device, actions: Option<&Actions>, command: &Command) -> Result<(), Refusal> {
+/// May `command` go to this machine now? Power needs the machine to offer it (no list, no power).
+/// A drink needs Mobile Start switched on at the machine, and the drink on the machine's own list
+/// with a name: the page or the command line could ask for any number.
+fn allowed_for(
+    d: &Device,
+    actions: Option<&Actions>,
+    programs: &[Program],
+    command: &Command,
+) -> Result<(), Refusal> {
     match command {
         Command::PowerOn => power_allowed(actions, true),
         Command::PowerOff => power_allowed(actions, false),
@@ -134,6 +144,16 @@ fn allowed_for(d: &Device, actions: Option<&Actions>, command: &Command) -> Resu
              (It seems to switch off after each drink, as a safety step.)",
             name(d)
         ))),
+        Command::Brew { programme, .. }
+            if !programs
+                .iter()
+                .any(|p| p.program_id == *programme && !p.program.is_empty()) =>
+        {
+            Err(Refusal(format!(
+                "{} doesn't offer that drink right now. Pick one from its list.",
+                name(d)
+            )))
+        }
         Command::Brew { .. } => Ok(()),
     }
 }
@@ -271,9 +291,38 @@ mod tests {
         }
     }
 
+    fn menu() -> Vec<Program> {
+        serde_json::from_str(include_str!("../../../fixtures/programs.sample.json")).unwrap()
+    }
+
+    fn brew(programme: u32) -> Command {
+        Command::Brew {
+            programme,
+            name: "Flat white".into(),
+        }
+    }
+
+    #[test]
+    fn brew_needs_a_named_programme_on_the_machines_list() {
+        let d = coffee_machine(true);
+        let no_drink =
+            "CM6160 Coffee Machine doesn't offer that drink right now. Pick one from its list.";
+        // Listed and named.
+        assert_eq!(allowed_for(&d, None, &menu(), &brew(24012)), Ok(()));
+        // Not on the list.
+        let e = allowed_for(&d, None, &menu(), &brew(99999)).unwrap_err();
+        assert_eq!(e.0, no_drink);
+        // On the list, but without a name: it must not start by accident.
+        let e = allowed_for(&d, None, &menu(), &brew(24050)).unwrap_err();
+        assert_eq!(e.0, no_drink);
+        // No list at all.
+        let e = allowed_for(&d, None, &[], &brew(24012)).unwrap_err();
+        assert_eq!(e.0, no_drink);
+    }
+
     #[test]
     fn brew_refused_when_mobile_start_off() {
-        let e = allowed_for(&coffee_machine(false), None, &flat_white()).unwrap_err();
+        let e = allowed_for(&coffee_machine(false), None, &menu(), &flat_white()).unwrap_err();
         assert_eq!(
             e.0,
             "CM6160 Coffee Machine won't start drinks remotely yet: turn on Mobile Start at the \
@@ -284,7 +333,7 @@ mod tests {
     #[test]
     fn brew_allowed_when_mobile_start_on() {
         assert_eq!(
-            allowed_for(&coffee_machine(true), None, &flat_white()),
+            allowed_for(&coffee_machine(true), None, &menu(), &flat_white()),
             Ok(())
         );
     }
@@ -296,13 +345,13 @@ mod tests {
             power_on: false,
             power_off: true,
         };
-        let e = allowed_for(&d, Some(&off_only), &Command::PowerOn).unwrap_err();
+        let e = allowed_for(&d, Some(&off_only), &[], &Command::PowerOn).unwrap_err();
         assert_eq!(
             e.0,
             "No appliance can be turned on right now (already on, or offline)."
         );
         // Without the appliance's list of actions, power is never sent.
-        let e = allowed_for(&d, None, &Command::PowerOff).unwrap_err();
+        let e = allowed_for(&d, None, &[], &Command::PowerOff).unwrap_err();
         assert_eq!(
             e.0,
             "No appliance can be turned off right now (already off, or offline)."
@@ -316,11 +365,17 @@ mod tests {
             power_on: false,
             power_off: true,
         };
-        assert_eq!(allowed_for(&d, Some(&off_only), &Command::PowerOff), Ok(()));
+        assert_eq!(
+            allowed_for(&d, Some(&off_only), &[], &Command::PowerOff),
+            Ok(())
+        );
         // The sample offers on, not off.
         let sample: Actions =
             serde_json::from_str(include_str!("../../../fixtures/actions.sample.json")).unwrap();
-        assert_eq!(allowed_for(&d, Some(&sample), &Command::PowerOn), Ok(()));
-        assert!(allowed_for(&d, Some(&sample), &Command::PowerOff).is_err());
+        assert_eq!(
+            allowed_for(&d, Some(&sample), &[], &Command::PowerOn),
+            Ok(())
+        );
+        assert!(allowed_for(&d, Some(&sample), &[], &Command::PowerOff).is_err());
     }
 }
