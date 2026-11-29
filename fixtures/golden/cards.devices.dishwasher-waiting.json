@@ -1,0 +1,16 @@
+[
+  {
+    "id": "000000000007",
+    "label": "Dishwasher · G7310",
+    "tone": "ready",
+    "chip": "Waiting to start",
+    "title": "Starts at --:--",
+    "sub": "ECO",
+    "minutes_left": 195,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "dishwasher"
+  }
+]

@@ -1,0 +1,16 @@
+== devices.dishwasher-waiting
+000000000007	Scheduled { starts_in_minutes: 150 }
+== devices.fridge-freezer
+000000000021	Ready
+== devices
+000123456789	Off
+== devices.states
+000000000001	Off
+000000000002	Ready
+000000000003	Running { programme: Some("Espresso"), phase: None, minutes_left: None, percent: None }
+000000000004	Running { programme: Some("Appliance rinse"), phase: Some("Rinse"), minutes_left: None, percent: None }
+000000000005	Finished
+000000000006	Fault { text: None }
+000000000007	NotConnected
+== devices.washer-running
+000000000024	Running { programme: Some("Sportswear"), phase: Some("Main wash"), minutes_left: Some(23), percent: Some(62) }

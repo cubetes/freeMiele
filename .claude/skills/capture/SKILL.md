@@ -34,8 +34,8 @@ runs. Run it in the background during a wash or a care programme the owner start
 
 ## 3. Compare with the code
 
-For each field in the snapshot, check whether `crates/core/src` parses it (`grep -n
-'<camelCaseName>\|rename = "<name>"' crates/core/src/*.rs`), and whether the CLI or the app shows
+For each field in the snapshot, check whether `crates/miele/src` parses it (`grep -n
+'<camelCaseName>\|rename = "<name>"' crates/miele/src/*.rs`), and whether the CLI or the app shows
 it. Report a table:
 
 | Field | Value seen (state) | Parsed | Shown in CLI | Shown in app | Possible use |

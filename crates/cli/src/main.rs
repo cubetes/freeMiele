@@ -1,10 +1,11 @@
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
-use freemiele::dataact::{self, Appliance, Consumption, Refused, Run};
-use freemiele::{
+use freemiele::{ApplianceId, Command};
+use freemiele_miele::dataact::{self, Appliance, Consumption, Refused, Run};
+use freemiele_miele::{
     Actions, CARE_SCHEDULE, COFFEE_MACHINE, DISHWASHER, Device, Devices, FillingLevels, LastRun,
-    Outcome, Program, Result, Session, WASHERS_AND_DRYERS, care_line, choose, dishwasher_line, get,
-    get_in, history_line, name, twin_dos_line, utc_offset,
+    Miele, Outcome, Program, Result, Session, WASHERS_AND_DRYERS, care_line, choose,
+    dishwasher_line, get, get_in, history_line, name, twin_dos_line, utc_offset,
 };
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::AtomicBool;
@@ -98,8 +99,8 @@ fn run(cmd: Cmd) -> Result<()> {
             let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
             for (id, d) in &devices {
                 let fault = (d.state.signal_failure
-                    && freemiele::has_fault_text(d.ident.kind.value_raw))
-                .then(|| freemiele::failure_line(&token, id))
+                    && freemiele_miele::has_fault_text(d.ident.kind.value_raw))
+                .then(|| freemiele_miele::failure_line(&token, id))
                 .flatten();
                 let line = colored_status(d, color);
                 match fault {
@@ -115,7 +116,7 @@ fn run(cmd: Cmd) -> Result<()> {
         }
         Cmd::Watch => {
             let mut session = Session::load()?;
-            freemiele::watch(&mut session, |_, lines| {
+            freemiele_miele::watch(&mut session, |_, lines| {
                 for line in lines {
                     println!("{}  {line}", clock());
                 }
@@ -127,7 +128,7 @@ fn run(cmd: Cmd) -> Result<()> {
         Cmd::Dump => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&freemiele::dump(&token()?)?)?
+                serde_json::to_string_pretty(&freemiele_miele::dump(&token()?)?)?
             );
             eprintln!("Serial numbers and names removed. Check the file before sharing it.");
             Ok(())
@@ -141,13 +142,13 @@ fn run(cmd: Cmd) -> Result<()> {
 /// `status_line` with the state word coloured (256-colour ANSI near the design/ palette).
 /// The word stays, so colour is never the only signal.
 fn colored_status(d: &Device, color: bool) -> String {
-    let line = freemiele::status_line(d);
+    let line = freemiele_miele::status_line(d);
     let word = &d.state.status.value_localized;
     let prefix = format!("{}: ", name(d));
     let status = d.state.status.value_raw;
     let code = if d.state.signal_failure || status == 8 {
         210 // fault
-    } else if freemiele::needs_attention(d) {
+    } else if freemiele_miele::needs_attention(d) {
         179 // attention
     } else if [0, 1, 255].contains(&status) {
         245 // off / not connected: dim
@@ -171,10 +172,10 @@ fn status_json(devices: &Devices) -> serde_json::Value {
     let mut list: Vec<_> = devices
         .values()
         .map(|d| {
-            let (program, phase) = freemiele::activity(d);
+            let (program, phase) = freemiele_miele::activity(d);
             let [h, m] = d.state.remaining_time;
             let minutes =
-                (h + m > 0 && d.state.status.value_raw != freemiele::END).then(|| h * 60 + m);
+                (h + m > 0 && d.state.status.value_raw != freemiele_miele::END).then(|| h * 60 + m);
             let (model, kind) = (
                 &d.ident.device_ident_label.tech_type,
                 &d.ident.kind.value_localized,
@@ -361,7 +362,12 @@ fn power(on: bool, device: Option<&str>) -> Result<()> {
     }
     let (id, d) = choose(&candidates, device)?;
     let word = if on { "on" } else { "off" };
-    let outcome = freemiele::power(&token, id, on)?;
+    let command = if on {
+        Command::PowerOn
+    } else {
+        Command::PowerOff
+    };
+    let outcome = freemiele::send(&Miele::new(token), &ApplianceId(id.into()), command)?;
     if outcome == Outcome::NotConfirmed {
         return Err(format!("The machine didn't turn {word}. Check its display.").into());
     }
@@ -389,7 +395,7 @@ fn brew(device: Option<&str>, drink: &str) -> Result<()> {
     }
     let (id, d) = choose(&candidates, device)?;
     let programs = &menus[id];
-    let Some(p) = freemiele::find_program(programs, drink) else {
+    let Some(p) = freemiele_miele::find_program(programs, drink) else {
         let names: Vec<_> = programs
             .iter()
             .map(|p| p.program.as_str())
@@ -401,15 +407,12 @@ fn brew(device: Option<&str>, drink: &str) -> Result<()> {
         println!("{} can make: {}", name(d), names.join(", "));
         return Ok(());
     };
-    if !d.state.remote_enable.mobile_start {
-        return Err(format!(
-            "{} won't start drinks remotely yet: turn on Mobile Start at the machine, then run this again.\n\
-             (It seems to switch off after each drink, as a safety step.)",
-            name(d)
-        )
-        .into());
-    }
-    let outcome = freemiele::brew(&token, id, p.program_id)?;
+    // The safety check says why when Mobile Start is off.
+    let command = Command::Brew {
+        programme: freemiele::ProgrammeKey(p.program_id.to_string()),
+        name: p.program.clone(),
+    };
+    let outcome = freemiele::send(&Miele::new(token), &ApplianceId(id.into()), command)?;
     if outcome == Outcome::NotConfirmed {
         return Err("The machine didn't start the drink. Check its display: water tank, beans or drip tray.".into());
     }
@@ -423,7 +426,7 @@ fn brew(device: Option<&str>, drink: &str) -> Result<()> {
 fn logout() -> Result<()> {
     println!(
         "{}",
-        if freemiele::logout()? {
+        if freemiele_miele::logout()? {
             "Logged out."
         } else {
             "Not logged in."
@@ -439,7 +442,7 @@ fn login() -> Result<()> {
     std::io::stdin().read_line(&mut client_id)?;
     let client_secret = rpassword::prompt_password("Client secret (hidden): ")?;
 
-    let code = freemiele::wait_for_login(
+    let code = freemiele_miele::wait_for_login(
         client_id.trim(),
         |url| {
             println!("Log in to Miele in your browser. If it doesn't open, visit:\n{url}");
@@ -459,7 +462,100 @@ fn login() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{colored_status, consent_missing, status_json};
-    use freemiele::Devices;
+    use freemiele_miele::Devices;
+
+    // Golden files pin today's output. UPDATE_GOLDEN=1 rewrites them; a missing file is written.
+    fn normalise_clock(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            let rest = &s[i..];
+            let word = ["starts at ", "Starts at "]
+                .into_iter()
+                .find(|w| rest.starts_with(w));
+            let clock = word.map(|w| &b[i + w.len()..]).filter(|t| {
+                t.len() >= 5
+                    && t[..5]
+                        .iter()
+                        .enumerate()
+                        .all(|(k, c)| (k == 2) == (*c == b':') && (k == 2 || c.is_ascii_digit()))
+            });
+            if let (Some(w), Some(_)) = (word, clock) {
+                out.push_str(w);
+                out.push_str("--:--");
+                i += w.len() + 5;
+            } else {
+                let c = rest.chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    fn golden(name: &str, actual: &str) {
+        let path = format!(
+            "{}{name}",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/golden/")
+        );
+        let actual = normalise_clock(actual);
+        if std::env::var("UPDATE_GOLDEN").is_ok_and(|v| v == "1")
+            || !std::path::Path::new(&path).exists()
+        {
+            std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            actual,
+            "golden file {name}"
+        );
+    }
+
+    const FIXTURES: [(&str, &str); 5] = [
+        (
+            "devices.dishwasher-waiting",
+            include_str!("../../../fixtures/devices.dishwasher-waiting.sample.json"),
+        ),
+        (
+            "devices.fridge-freezer",
+            include_str!("../../../fixtures/devices.fridge-freezer.sample.json"),
+        ),
+        (
+            "devices",
+            include_str!("../../../fixtures/devices.sample.json"),
+        ),
+        (
+            "devices.states",
+            include_str!("../../../fixtures/devices.states.sample.json"),
+        ),
+        (
+            "devices.washer-running",
+            include_str!("../../../fixtures/devices.washer-running.sample.json"),
+        ),
+    ];
+
+    #[test]
+    fn golden_status_json() {
+        let mut colored = String::new();
+        for (name, json) in FIXTURES {
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            // Same-named devices come out in map order, so sort whole entries for a steady file.
+            let mut list = status_json(&devices).as_array().unwrap().clone();
+            list.sort_by_key(|v| v.to_string());
+            let out = serde_json::to_string_pretty(&list).unwrap();
+            golden(&format!("status_json.{name}.json"), &out);
+            colored.push_str(&format!("== {name}\n"));
+            let mut ids: Vec<_> = devices.keys().collect();
+            ids.sort();
+            for id in ids {
+                colored.push_str(&format!("{}\n", colored_status(&devices[id], true)));
+            }
+        }
+        golden("colored.txt", &colored);
+    }
 
     #[test]
     fn json_status_has_no_serial_and_colour_keeps_the_word() {
@@ -474,7 +570,7 @@ mod tests {
         assert!(!json.to_string().contains("000000000024"));
         let d = devices.values().next().unwrap();
         assert!(colored_status(d, true).contains("\x1b[38;5;173mIn use\x1b[0m, Sportswear"));
-        assert_eq!(colored_status(d, false), freemiele::status_line(d));
+        assert_eq!(colored_status(d, false), freemiele_miele::status_line(d));
     }
 
     #[test]

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 freemiele = { path = "../core" }
+freemiele-miele = { path = "../miele" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }

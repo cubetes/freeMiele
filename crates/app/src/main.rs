@@ -1,11 +1,12 @@
 //! The freeMiele menu-bar app: a tray icon and a panel with one card per appliance.
 //! The coffee card can brew and switch the machine on or off. All Miele logic lives in the
-//! `freemiele` core.
+//! `freemiele-miele` crate.
 
 mod settings;
 
-use freemiele::{
-    COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, NOT_LOGGED_IN,
+use freemiele::{ApplianceId, Command, ProgrammeKey};
+use freemiele_miele::{
+    COFFEE_MACHINE, COOLERS, DISHWASHER, Device, Devices, END, FillingLevels, Miele, NOT_LOGGED_IN,
     Outcome, Program, Rejected, Session, TUMBLE_DRYER, WASHERS_AND_DRYERS, activity, compartments,
     find_program, get, get_in, start_at,
 };
@@ -173,7 +174,7 @@ fn card(id: &str, d: &Device) -> Card {
     let [h, m] = s.remaining_time;
     let left = (h + m > 0 && status != END).then(|| time_left(s.remaining_time));
     let mobile_off = s.remote_enable.full_remote_control && !s.remote_enable.mobile_start;
-    let attention = freemiele::needs_attention(d);
+    let attention = freemiele_miele::needs_attention(d);
     let kind = d.ident.kind.value_raw;
     // A fridge is "in use" all the time: that is its calm, normal state.
     let cooling = COOLERS.contains(&kind) && status == IN_USE;
@@ -207,7 +208,7 @@ fn card(id: &str, d: &Device) -> Card {
     let mut sub = if starts.is_some() {
         program.clone()
     } else if phase.is_some() || status == END {
-        match (program, freemiele::details(d)) {
+        match (program, freemiele_miele::details(d)) {
             (Some(p), Some(more)) => Some(format!("{p} · {more}")),
             (p, more) => p.or(more),
         }
@@ -220,7 +221,7 @@ fn card(id: &str, d: &Device) -> Card {
     } else {
         None
     };
-    if let Some(eco) = freemiele::eco_line(d) {
+    if let Some(eco) = freemiele_miele::eco_line(d) {
         sub = Some(sub.map_or(eco.clone(), |t| format!("{t} · {eco}")));
     }
     // Controls unless a drink is being made or the machine has a fault.
@@ -297,7 +298,7 @@ fn card(id: &str, d: &Device) -> Card {
         minutes_left: left.as_ref().map(|_| h * 60 + m),
         progress,
         coffee,
-        fault: s.signal_failure && freemiele::has_fault_text(kind),
+        fault: s.signal_failure && freemiele_miele::has_fault_text(kind),
         login: false,
         icon,
     }
@@ -489,7 +490,7 @@ fn watch(app: AppHandle) {
     match Session::load() {
         Ok(mut session) => {
             let mut seen: HashMap<String, (bool, bool)> = HashMap::new();
-            freemiele::watch(&mut session, move |devices, _| {
+            freemiele_miele::watch(&mut session, move |devices, _| {
                 if app.state::<Panel>().generation.load(Ordering::SeqCst) != mine {
                     return;
                 }
@@ -522,7 +523,7 @@ fn plain(e: Box<dyn std::error::Error>) -> String {
 
 /// Runs a Miele request off the main thread, with a fresh token. Errors come back as plain text.
 async fn miele<T: Send + 'static>(
-    f: impl FnOnce(&str) -> freemiele::Result<T> + Send + 'static,
+    f: impl FnOnce(&str) -> freemiele_miele::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     not_in_demo()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -552,9 +553,9 @@ async fn drinks(app: AppHandle, device_id: String) -> Result<Drinks, String> {
 async fn care(device_id: String) -> Result<Option<String>, String> {
     miele(move |token| {
         let f: FillingLevels = get(token, &format!("/devices/{device_id}/fillingLevels"))?;
-        Ok(freemiele::care_line(&f)
-            .or_else(|| freemiele::twin_dos_line(&f))
-            .or_else(|| freemiele::dishwasher_line(&f))
+        Ok(freemiele_miele::care_line(&f)
+            .or_else(|| freemiele_miele::twin_dos_line(&f))
+            .or_else(|| freemiele_miele::dishwasher_line(&f))
             .map(|line| line.trim().to_string()))
     })
     .await
@@ -563,7 +564,7 @@ async fn care(device_id: String) -> Result<Option<String>, String> {
 /// Miele's own text for a fault, if it gives one. Nothing on any error.
 #[tauri::command]
 async fn fault(device_id: String) -> Result<Option<String>, String> {
-    miele(move |token| Ok(freemiele::failure_line(token, &device_id))).await
+    miele(move |token| Ok(freemiele_miele::failure_line(token, &device_id))).await
 }
 
 /// What the card says once the machine has (or has not) shown the change.
@@ -581,7 +582,16 @@ fn said(outcome: Outcome, done: &str, failed: &str) -> String {
 #[tauri::command]
 async fn brew(device_id: String, program_id: u32, drink: String) -> Result<String, String> {
     miele(move |token| {
-        let outcome = freemiele::brew(token, &device_id, program_id)?;
+        // Refused (e.g. Mobile Start off): the reason shows on the card.
+        let command = Command::Brew {
+            programme: ProgrammeKey(program_id.to_string()),
+            name: drink.clone(),
+        };
+        let outcome = freemiele::send(
+            &Miele::new(token.into()),
+            &ApplianceId(device_id),
+            command,
+        )?;
         Ok(said(
             outcome,
             &format!("Making {drink}"),
@@ -595,7 +605,12 @@ async fn brew(device_id: String, program_id: u32, drink: String) -> Result<Strin
 async fn power(device_id: String, on: bool) -> Result<String, String> {
     miele(move |token| {
         let word = if on { "on" } else { "off" };
-        let outcome = freemiele::power(token, &device_id, on)?;
+        let command = if on {
+            Command::PowerOn
+        } else {
+            Command::PowerOff
+        };
+        let outcome = freemiele::send(&Miele::new(token.into()), &ApplianceId(device_id), command)?;
         Ok(said(
             outcome,
             &format!("Turned {word}"),
@@ -768,7 +783,7 @@ async fn machine() -> Result<Option<Machine>, String> {
 #[tauri::command]
 async fn log_out(app: AppHandle) -> Result<(), String> {
     not_in_demo()?;
-    tauri::async_runtime::spawn_blocking(|| freemiele::logout().map_err(|e| e.to_string()))
+    tauri::async_runtime::spawn_blocking(|| freemiele_miele::logout().map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())??;
     app.state::<Panel>()
@@ -805,7 +820,7 @@ async fn log_in(
         *waiting = Some(cancel.clone());
     }
     let done = tauri::async_runtime::spawn_blocking(move || {
-        let code = freemiele::wait_for_login(
+        let code = freemiele_miele::wait_for_login(
             &client_id,
             |url| {
                 std::process::Command::new("open")
@@ -992,6 +1007,177 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Golden files pin today's output. UPDATE_GOLDEN=1 rewrites them; a missing file is written.
+    fn normalise_clock(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            let rest = &s[i..];
+            let word = ["starts at ", "Starts at "]
+                .into_iter()
+                .find(|w| rest.starts_with(w));
+            let clock = word.map(|w| &b[i + w.len()..]).filter(|t| {
+                t.len() >= 5
+                    && t[..5]
+                        .iter()
+                        .enumerate()
+                        .all(|(k, c)| (k == 2) == (*c == b':') && (k == 2 || c.is_ascii_digit()))
+            });
+            if let (Some(w), Some(_)) = (word, clock) {
+                out.push_str(w);
+                out.push_str("--:--");
+                i += w.len() + 5;
+            } else {
+                let c = rest.chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    fn golden(name: &str, actual: &str) {
+        let path = format!(
+            "{}{name}",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/golden/")
+        );
+        let actual = normalise_clock(actual);
+        if std::env::var("UPDATE_GOLDEN").is_ok_and(|v| v == "1")
+            || !std::path::Path::new(&path).exists()
+        {
+            std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            actual,
+            "golden file {name}"
+        );
+    }
+
+    const FIXTURES: [(&str, &str); 5] = [
+        (
+            "devices.dishwasher-waiting",
+            include_str!("../../../fixtures/devices.dishwasher-waiting.sample.json"),
+        ),
+        (
+            "devices.fridge-freezer",
+            include_str!("../../../fixtures/devices.fridge-freezer.sample.json"),
+        ),
+        (
+            "devices",
+            include_str!("../../../fixtures/devices.sample.json"),
+        ),
+        (
+            "devices.states",
+            include_str!("../../../fixtures/devices.states.sample.json"),
+        ),
+        (
+            "devices.washer-running",
+            include_str!("../../../fixtures/devices.washer-running.sample.json"),
+        ),
+    ];
+
+    /// Miele states where the card keeps today's colour while the shared status is more exact:
+    /// (state code, card tone, status tone). Nothing else may differ.
+    const KNOWN_DIFFERENCES: [(i64, &str, &str); 4] = [
+        (8, "ready", "fault"),      // failure
+        (9, "ready", "attention"),  // programme interrupted
+        (11, "ready", "ready"),     // rinse hold: paused
+        (12, "ready", "attention"), // service
+    ];
+
+    /// The card and the shared status give the same colour, or differ in a known way: a state in
+    /// `KNOWN_DIFFERENCES`, or the card's "attention" for Mobile Start off, which is a control
+    /// hint, not a status.
+    fn tones_agree(d: &Device) -> bool {
+        let tone = card("x", d).tone;
+        let want = freemiele_miele::status(d).tone();
+        let code = d.state.status.value_raw;
+        let remote = &d.state.remote_enable;
+        let mobile_hint = tone == "attention"
+            && want == "ready"
+            && remote.full_remote_control
+            && !remote.mobile_start;
+        let known = KNOWN_DIFFERENCES
+            .iter()
+            .any(|&(c, card, status)| c == code && card == tone && status == want);
+        tone == want || mobile_hint || known
+    }
+
+    #[test]
+    fn card_tone_agrees_with_status() {
+        for (name, json) in FIXTURES {
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            for (id, d) in sorted(&devices) {
+                assert!(
+                    tones_agree(d),
+                    "{name} {id}: card {}, status {}",
+                    card(id, d).tone,
+                    freemiele_miele::status(d).tone()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn card_tone_agrees_with_status_on_odd_states() {
+        let (_, json) = FIXTURES
+            .iter()
+            .find(|(name, _)| *name == "devices.states")
+            .unwrap();
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let coffee = raw
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|v| v["ident"]["type"]["value_raw"] == COFFEE_MACHINE)
+            .unwrap();
+        let make = |status: i64, failure: bool| -> Device {
+            let mut v = coffee.clone();
+            v["state"]["status"]["value_raw"] = status.into();
+            v["state"]["signalFailure"] = failure.into();
+            // Mobile start on, so the card's control hint does not colour it.
+            v["state"]["remoteEnable"]["mobileStart"] = true.into();
+            serde_json::from_value(v).unwrap()
+        };
+        for (status, failure) in [(255, true), (0, false), (99, false)] {
+            let d = make(status, failure);
+            assert_eq!(
+                card("x", &d).tone,
+                freemiele_miele::status(&d).tone(),
+                "status {status} failure {failure}"
+            );
+        }
+        // The known differences are exactly as listed, and allowed.
+        for (status, card_tone, status_tone) in KNOWN_DIFFERENCES {
+            let d = make(status, false);
+            assert_eq!(
+                (card("x", &d).tone, freemiele_miele::status(&d).tone()),
+                (card_tone, status_tone),
+                "status {status}"
+            );
+            assert!(tones_agree(&d), "status {status}");
+        }
+    }
+
+    #[test]
+    fn golden_cards() {
+        for (name, json) in FIXTURES {
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            let cards: Vec<_> = sorted(&devices)
+                .into_iter()
+                .map(|(id, d)| card(id, d))
+                .collect();
+            golden(
+                &format!("cards.{name}.json"),
+                &serde_json::to_string_pretty(&cards).unwrap(),
+            );
+        }
+    }
 
     fn washer() -> Devices {
         serde_json::from_str(include_str!(

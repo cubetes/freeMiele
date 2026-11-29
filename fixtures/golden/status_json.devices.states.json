@@ -1,0 +1,65 @@
+[
+  {
+    "minutes_left": null,
+    "model": "CM6160",
+    "name": "CM6160 Coffee Machine",
+    "phase": "Rinse",
+    "program": "Appliance rinse",
+    "status": "In use",
+    "type": "Coffee Machine"
+  },
+  {
+    "minutes_left": null,
+    "model": "CM6160",
+    "name": "CM6160 Coffee Machine",
+    "phase": null,
+    "program": "Espresso",
+    "status": "In use",
+    "type": "Coffee Machine"
+  },
+  {
+    "minutes_left": null,
+    "model": "CM6160",
+    "name": "CM6160 Coffee Machine",
+    "phase": null,
+    "program": null,
+    "status": "Off",
+    "type": "Coffee Machine"
+  },
+  {
+    "minutes_left": null,
+    "model": "CM6160",
+    "name": "CM6160 Coffee Machine",
+    "phase": null,
+    "program": null,
+    "status": "On",
+    "type": "Coffee Machine"
+  },
+  {
+    "minutes_left": null,
+    "model": "WTR860",
+    "name": "WTR860 Washer dryer",
+    "phase": null,
+    "program": "Sportswear",
+    "status": "Program ended",
+    "type": "Washer dryer"
+  },
+  {
+    "minutes_left": null,
+    "model": "WTR860",
+    "name": "WTR860 Washer dryer",
+    "phase": null,
+    "program": null,
+    "status": "Not connected",
+    "type": "Washer dryer"
+  },
+  {
+    "minutes_left": null,
+    "model": "WTR860",
+    "name": "WTR860 Washer dryer",
+    "phase": null,
+    "program": null,
+    "status": "On",
+    "type": "Washer dryer"
+  }
+]

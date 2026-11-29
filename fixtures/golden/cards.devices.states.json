@@ -1,0 +1,108 @@
+[
+  {
+    "id": "000000000001",
+    "label": "Coffee Machine · CM6160",
+    "tone": "off",
+    "chip": "Off",
+    "title": "Off",
+    "sub": "Turn the machine on to make a drink.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": {
+      "id": "000000000001",
+      "on": false,
+      "mobile_start": false
+    },
+    "fault": false,
+    "login": false,
+    "icon": "power"
+  },
+  {
+    "id": "000000000002",
+    "label": "Coffee Machine · CM6160",
+    "tone": "ready",
+    "chip": "On",
+    "title": "Mobile Start is on",
+    "sub": "Pick a drink. The machine makes one, then Mobile Start turns off.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": {
+      "id": "000000000002",
+      "on": true,
+      "mobile_start": true
+    },
+    "fault": false,
+    "login": false,
+    "icon": "machine"
+  },
+  {
+    "id": "000000000003",
+    "label": "Coffee Machine · CM6160",
+    "tone": "running",
+    "chip": "In use",
+    "title": "Espresso",
+    "sub": null,
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "espresso"
+  },
+  {
+    "id": "000000000004",
+    "label": "Coffee Machine · CM6160",
+    "tone": "running",
+    "chip": "In use",
+    "title": "Rinse",
+    "sub": "Appliance rinse",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "rinsing"
+  },
+  {
+    "id": "000000000005",
+    "label": "Washer dryer · WTR860",
+    "tone": "attention",
+    "chip": "Finished",
+    "title": "Finished",
+    "sub": "Sportswear",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "finished"
+  },
+  {
+    "id": "000000000006",
+    "label": "Washer dryer · WTR860",
+    "tone": "fault",
+    "chip": "On",
+    "title": "On",
+    "sub": "Look at the appliance.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": true,
+    "login": false,
+    "icon": "attention"
+  },
+  {
+    "id": "000000000007",
+    "label": "Washer dryer · WTR860",
+    "tone": "off",
+    "chip": "Not connected",
+    "title": "Not connected",
+    "sub": "Mobile start is off. Turn it on at the machine.",
+    "minutes_left": null,
+    "progress": null,
+    "coffee": null,
+    "fault": false,
+    "login": false,
+    "icon": "offline"
+  }
+]
