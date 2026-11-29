@@ -50,13 +50,16 @@ pub struct Budget {
 impl Budget {
     /// Counts the request and returns Ok when allowed, else says when to try again.
     pub fn check(&mut self, limits: &Limits, now: u64) -> Result<(), Wait> {
-        let cap = now.saturating_add(DAY); // lean: a wrong clock never means waiting more than a day
+        // A wrong clock must never mean waiting more than a day.
+        let cap = now.saturating_add(DAY);
         let wait = |until: u64, why| Wait {
             until: until.min(cap),
             why,
         };
-        let margin = |n: u32| (u64::from(n) * 9 / 10) as u32; // 90 %, rounded down
+        let margin = |n: u32| ((u64::from(n) * 9 / 10) as u32).max(1); // 90 %, rounded down
 
+        self.blocked_until = self.blocked_until.min(cap);
+        self.failed_at = self.failed_at.min(now);
         // One failure short of the vendor's own limit: pause, and start the streak again.
         if self.failures >= limits.failures_in_a_row.saturating_sub(1).max(1) {
             self.failures = 0;
@@ -74,19 +77,26 @@ impl Budget {
             return Err(wait(self.blocked_until, why));
         }
         let today = now / DAY;
-        if self.day != today {
+        if today > self.day {
             self.day = today;
             self.day_count = 0;
         }
         if self.day_count >= margin(limits.per_day) {
             return Err(wait((today + 1) * DAY, "the daily limit is nearly used up"));
         }
-        while self.minute.front().is_some_and(|t| t + 60 <= now) {
+        while self
+            .minute
+            .front()
+            .is_some_and(|t| t.saturating_add(60) <= now)
+        {
             self.minute.pop_front();
         }
         if self.minute.len() >= margin(limits.per_minute) as usize {
             let first = self.minute.front().copied().unwrap_or(now);
-            return Err(wait(first + 60, "too many requests this minute"));
+            return Err(wait(
+                first.saturating_add(60),
+                "too many requests this minute",
+            ));
         }
         // Leaky bucket: holds `burst`, drains `per_second` each second.
         let drained = now.saturating_sub(self.bucket_at) * u64::from(limits.per_second);
@@ -168,12 +178,9 @@ mod tests {
     #[test]
     fn minute_limit_waits_out_the_minute() {
         let mut b = Budget::default();
-        let mut passed = 0;
         for i in 0..45 {
             assert!(b.check(&HOME_CONNECT, T + i / 5).is_ok());
-            passed += 1;
         }
-        assert_eq!(passed, 45);
         let w = b.check(&HOME_CONNECT, T + 9).unwrap_err();
         assert_eq!(w.until, T + 60);
         assert!(b.check(&HOME_CONNECT, T + 60).is_ok());
@@ -264,11 +271,22 @@ mod tests {
     fn save_then_load_keeps_the_counts() {
         let p = temp_path("save");
         let mut b = Budget::default();
-        assert_eq!(passes(&mut b, 20, T), 20);
+        for i in 0..899u64 {
+            b.check(&HOME_CONNECT, T + i * 5).unwrap();
+        }
         b.save(&p).unwrap();
-        let mut again = Budget::load(&p);
-        assert!(again.check(&HOME_CONNECT, T).is_err());
         assert!(!p.with_extension("tmp").exists());
+        let mut again = Budget::load(&p);
+        let now = T + 899 * 5;
+        assert!(again.check(&HOME_CONNECT, now).is_ok()); // the 900th
+        assert!(again.check(&HOME_CONNECT, now).is_err()); // the 901st
+        std::fs::remove_file(&p).unwrap();
+
+        let mut m = Budget::default();
+        assert_eq!(passes(&mut m, 45, T), 20); // burst stops it at 20
+        m.save(&p).unwrap();
+        let mut m = Budget::load(&p);
+        assert_eq!(passes(&mut m, 45, T + 1), 10); // bucket level survived too
         std::fs::remove_file(&p).unwrap();
     }
 
@@ -281,5 +299,25 @@ mod tests {
         b.record(false, Some(1_000_000_000), T + 3600);
         let w = b.check(&HOME_CONNECT, T).unwrap_err();
         assert!(w.until > T && w.until <= T + 86_400);
+    }
+
+    #[test]
+    fn clock_jumping_back_gives_a_safe_wait() {
+        let mut b = Budget::default();
+        for i in 0..45 {
+            b.check(&HOME_CONNECT, T + 3600 + i / 10).unwrap();
+        }
+        match b.check(&HOME_CONNECT, T) {
+            Ok(()) => {}
+            Err(w) => assert!(w.until <= T + 86_400),
+        }
+    }
+
+    #[test]
+    fn budget_never_stays_blocked_past_a_day() {
+        let mut b = Budget::default();
+        b.record(false, Some(1_000_000_000), T);
+        assert!(b.check(&HOME_CONNECT, T + 1).is_err());
+        assert!(b.check(&HOME_CONNECT, T + 86_401).is_ok());
     }
 }
