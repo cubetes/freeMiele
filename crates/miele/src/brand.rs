@@ -29,6 +29,8 @@ pub fn status(d: &Device) -> Status {
     let code = s.status.value_raw;
     match code {
         _ if s.signal_failure => return Status::Fault { text: None },
+        // 8 = failure
+        8 => return Status::Fault { text: None },
         1 => return Status::Off,
         255 => return Status::NotConnected,
         5 if COOLERS.contains(&d.ident.kind.value_raw) => return Status::Ready,
@@ -60,8 +62,11 @@ pub fn status(d: &Device) -> Status {
                 _ => 0,
             },
         },
-        6 => Status::Paused,
+        // 11 = rinse hold
+        6 | 11 => Status::Paused,
         7 => Status::Finished,
+        // 9 = programme interrupted, 12 = service
+        9 | 12 => Status::NeedsAttention { reason: None },
         _ => Status::Ready,
     }
 }
@@ -244,25 +249,42 @@ mod tests {
         assert_eq!(seen, want.len());
     }
 
+    /// A washing machine in Miele state `code`, with no flags set.
+    fn washer_in(code: i64) -> Device {
+        serde_json::from_value(serde_json::json!({
+            "ident": {
+                "type": {"value_raw": 1, "value_localized": "Washing machine"},
+                "deviceName": "",
+                "deviceIdentLabel": {"techType": "WWX"}
+            },
+            "state": {
+                "status": {"value_raw": code, "value_localized": ""},
+                "remainingTime": [0, 0],
+                "signalInfo": false,
+                "signalFailure": false,
+                "remoteEnable": {"fullRemoteControl": false, "mobileStart": false}
+            }
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn unknown_status_code_is_ready_not_a_panic() {
         for code in [144, 99] {
-            let d: Device = serde_json::from_value(serde_json::json!({
-                "ident": {
-                    "type": {"value_raw": 1, "value_localized": "Washing machine"},
-                    "deviceName": "",
-                    "deviceIdentLabel": {"techType": "WWX"}
-                },
-                "state": {
-                    "status": {"value_raw": code, "value_localized": ""},
-                    "remainingTime": [0, 0],
-                    "signalInfo": false,
-                    "signalFailure": false,
-                    "remoteEnable": {"fullRemoteControl": false, "mobileStart": false}
-                }
-            }))
-            .unwrap();
-            assert_eq!(status(&d), Status::Ready, "code {code}");
+            assert_eq!(status(&washer_in(code)), Status::Ready, "code {code}");
+        }
+    }
+
+    #[test]
+    fn failure_interrupted_rinse_hold_and_service_are_not_ready() {
+        let want = [
+            (8, Status::Fault { text: None }),
+            (9, Status::NeedsAttention { reason: None }),
+            (11, Status::Paused),
+            (12, Status::NeedsAttention { reason: None }),
+        ];
+        for (code, status_now) in want {
+            assert_eq!(status(&washer_in(code)), status_now, "code {code}");
         }
     }
 

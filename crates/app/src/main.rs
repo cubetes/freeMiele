@@ -1081,19 +1081,43 @@ mod tests {
         ),
     ];
 
+    /// Miele states where the card keeps today's colour while the shared status is more exact:
+    /// (state code, card tone, status tone). Nothing else may differ.
+    const KNOWN_DIFFERENCES: [(i64, &str, &str); 4] = [
+        (8, "ready", "fault"),      // failure
+        (9, "ready", "attention"),  // programme interrupted
+        (11, "ready", "ready"),     // rinse hold: paused
+        (12, "ready", "attention"), // service
+    ];
+
+    /// The card and the shared status give the same colour, or differ in a known way: a state in
+    /// `KNOWN_DIFFERENCES`, or the card's "attention" for Mobile Start off, which is a control
+    /// hint, not a status.
+    fn tones_agree(d: &Device) -> bool {
+        let tone = card("x", d).tone;
+        let want = freemiele_miele::status(d).tone();
+        let code = d.state.status.value_raw;
+        let remote = &d.state.remote_enable;
+        let mobile_hint = tone == "attention"
+            && want == "ready"
+            && remote.full_remote_control
+            && !remote.mobile_start;
+        let known = KNOWN_DIFFERENCES
+            .iter()
+            .any(|&(c, card, status)| c == code && card == tone && status == want);
+        tone == want || mobile_hint || known
+    }
+
     #[test]
     fn card_tone_agrees_with_status() {
         for (name, json) in FIXTURES {
             let devices: Devices = serde_json::from_str(json).unwrap();
             for (id, d) in sorted(&devices) {
-                let tone = card(id, d).tone;
-                let want = freemiele_miele::status(d).tone();
-                // The card's "attention" for mobile start off is a control hint, not a status.
-                let mobile_hint =
-                    tone == "attention" && want == "ready" && !freemiele_miele::needs_attention(d);
                 assert!(
-                    tone == want || mobile_hint,
-                    "{name} {id}: card {tone}, status {want}"
+                    tones_agree(d),
+                    "{name} {id}: card {}, status {}",
+                    card(id, d).tone,
+                    freemiele_miele::status(d).tone()
                 );
             }
         }
@@ -1101,9 +1125,19 @@ mod tests {
 
     #[test]
     fn card_tone_agrees_with_status_on_odd_states() {
-        let raw: serde_json::Value = serde_json::from_str(FIXTURES[3].1).unwrap();
+        let (_, json) = FIXTURES
+            .iter()
+            .find(|(name, _)| *name == "devices.states")
+            .unwrap();
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        let coffee = raw
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|v| v["ident"]["type"]["value_raw"] == COFFEE_MACHINE)
+            .unwrap();
         let make = |status: i64, failure: bool| -> Device {
-            let mut v = raw["000000000001"].clone();
+            let mut v = coffee.clone();
             v["state"]["status"]["value_raw"] = status.into();
             v["state"]["signalFailure"] = failure.into();
             // Mobile start on, so the card's control hint does not colour it.
@@ -1117,6 +1151,16 @@ mod tests {
                 freemiele_miele::status(&d).tone(),
                 "status {status} failure {failure}"
             );
+        }
+        // The known differences are exactly as listed, and allowed.
+        for (status, card_tone, status_tone) in KNOWN_DIFFERENCES {
+            let d = make(status, false);
+            assert_eq!(
+                (card("x", &d).tone, freemiele_miele::status(&d).tone()),
+                (card_tone, status_tone),
+                "status {status}"
+            );
+            assert!(tones_agree(&d), "status {status}");
         }
     }
 

@@ -1255,6 +1255,21 @@ mod tests {
     }
 
     #[test]
+    fn golden_statuses() {
+        let mut out = String::new();
+        for (name, json) in FIXTURES {
+            out.push_str(&format!("== {name}\n"));
+            let devices: Devices = serde_json::from_str(json).unwrap();
+            let mut ids: Vec<_> = devices.keys().collect();
+            ids.sort();
+            for id in ids {
+                out.push_str(&format!("{id}\t{:?}\n", status(&devices[id])));
+            }
+        }
+        golden("statuses.txt", &out);
+    }
+
+    #[test]
     fn golden_care_and_history() {
         let f: FillingLevels =
             serde_json::from_str(include_str!("../../../fixtures/fillingLevels.sample.json"))
