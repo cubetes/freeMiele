@@ -48,26 +48,37 @@ pub struct Budget {
 }
 
 impl Budget {
+    /// Pulls every stored time back into range, so a clock that jumped back
+    /// (or a damaged file) can never keep us waiting for long.
+    fn settle(&mut self, now: u64) {
+        self.bucket_at = self.bucket_at.min(now);
+        for t in self.minute.iter_mut() {
+            *t = (*t).min(now); // keeps the count, which is the careful choice
+        }
+        self.failed_at = self.failed_at.min(now);
+        self.blocked_until = self.blocked_until.min(now.saturating_add(DAY));
+        let today = now / DAY;
+        if today > self.day {
+            self.day_count = 0;
+        }
+        // Gone back in time: keep the count; the next day starts it again.
+        self.day = today;
+    }
+
     /// Counts the request and returns Ok when allowed, else says when to try again.
     pub fn check(&mut self, limits: &Limits, now: u64) -> Result<(), Wait> {
-        // A wrong clock must never mean waiting more than a day.
-        let cap = now.saturating_add(DAY);
+        self.settle(now);
         let wait = |until: u64, why| Wait {
-            until: until.min(cap),
+            until: until.min(now.saturating_add(DAY)),
             why,
         };
         let margin = |n: u32| ((u64::from(n) * 9 / 10) as u32).max(1); // 90 %, rounded down
 
-        self.blocked_until = self.blocked_until.min(cap);
-        self.failed_at = self.failed_at.min(now);
         // One failure short of the vendor's own limit: pause, and start the streak again.
         if self.failures >= limits.failures_in_a_row.saturating_sub(1).max(1) {
             self.failures = 0;
-            self.block(
-                self.failed_at.saturating_add(limits.failure_pause_secs),
-                true,
-            );
-            self.blocked_until = self.blocked_until.min(cap);
+            let until = self.failed_at.saturating_add(limits.failure_pause_secs);
+            self.block(until, true, now);
         }
         if self.blocked_until > now {
             let why = if self.blocked_by_failures {
@@ -77,18 +88,9 @@ impl Budget {
             };
             return Err(wait(self.blocked_until, why));
         }
-        let today = now / DAY;
-        if today < self.day {
-            self.day = today; // the clock went back: keep the count, the next day resets it
-        } else if today > self.day {
-            self.day = today;
-            self.day_count = 0;
-        }
         if self.day_count >= margin(limits.per_day) {
-            return Err(wait(
-                today.saturating_add(1).saturating_mul(DAY),
-                "the daily limit is nearly used up",
-            ));
+            let next_day = (now / DAY).saturating_add(1).saturating_mul(DAY);
+            return Err(wait(next_day, "the daily limit is nearly used up"));
         }
         while self
             .minute
@@ -105,7 +107,7 @@ impl Budget {
             ));
         }
         // Leaky bucket: holds `burst`, drains `per_second` each second.
-        let drained = now.saturating_sub(self.bucket_at) * u64::from(limits.per_second);
+        let drained = (now - self.bucket_at).saturating_mul(u64::from(limits.per_second));
         let level = u64::from(self.bucket).saturating_sub(drained);
         if level + 1 > u64::from(limits.burst) {
             let over = level + 1 - u64::from(limits.burst);
@@ -113,26 +115,29 @@ impl Budget {
             return Err(wait(now.saturating_add(secs), "too many requests at once"));
         }
         self.bucket = (level + 1) as u32;
-        self.bucket_at = self.bucket_at.max(now);
-        self.day_count += 1;
+        self.bucket_at = now;
+        self.day_count = self.day_count.saturating_add(1);
         self.minute.push_back(now);
         Ok(())
     }
 
     /// Tells the budget how a request went. A success ends the failure streak.
     pub fn record(&mut self, ok: bool, retry_after_secs: Option<u64>, now: u64) {
+        self.settle(now);
         if let Some(secs) = retry_after_secs {
-            self.block(now.saturating_add(secs), false);
+            self.block(now.saturating_add(secs), false, now);
         }
         if ok {
             self.failures = 0;
         } else {
-            self.failures += 1;
+            self.failures = self.failures.saturating_add(1);
             self.failed_at = now;
         }
     }
 
-    fn block(&mut self, until: u64, by_failures: bool) {
+    /// Keeps the later block, but never one that ends more than a day from now.
+    fn block(&mut self, until: u64, by_failures: bool, now: u64) {
+        let until = until.min(now.saturating_add(DAY));
         if until > self.blocked_until {
             self.blocked_until = until;
             self.blocked_by_failures = by_failures;
@@ -302,10 +307,70 @@ mod tests {
         for i in 0..45 {
             b.check(&HOME_CONNECT, T + 3600 + i / 10).unwrap();
         }
-        match b.check(&HOME_CONNECT, T) {
-            Ok(()) => {}
-            Err(w) => assert!(w.until <= T + 86_400),
+        let w = b.check(&HOME_CONNECT, T).unwrap_err();
+        assert_eq!(w.until, T + 60);
+        assert!(b.check(&HOME_CONNECT, T + 61).is_ok());
+    }
+
+    #[test]
+    fn jump_back_after_burst_frees_within_seconds() {
+        let mut b = Budget::default();
+        assert_eq!(passes(&mut b, 20, T + 3 * DAY), 20);
+        let w = b.check(&HOME_CONNECT, T).unwrap_err();
+        assert!(w.until <= T + 1);
+        assert!(passes(&mut b, 30, T + 2) >= 10);
+    }
+
+    #[test]
+    fn jump_back_after_minute_frees_within_a_minute() {
+        let mut b = Budget::default();
+        for i in 0..45 {
+            b.check(&HOME_CONNECT, T + 3 * DAY + i / 5).unwrap();
         }
+        let w = b.check(&HOME_CONNECT, T).unwrap_err();
+        assert!(w.until <= T + 60);
+        assert!(b.check(&HOME_CONNECT, T + 61).is_ok());
+    }
+
+    #[test]
+    fn never_panics_and_never_blocks_long() {
+        let mut seed: u64 = 12345;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            seed >> 33
+        };
+        let mut b = Budget::default();
+        let mut base = T;
+        for step in 0..5_000 {
+            let r = next();
+            let jump = next() % (30 * DAY);
+            match r % 6 {
+                0 => base = base.saturating_sub(jump),
+                1 => base = base.saturating_add(jump),
+                _ => base = base.saturating_add(next() % 20),
+            }
+            if step == 4_999 {
+                base = base.saturating_add(1); // end on an ordinary time
+            }
+            let now = match (next() % 40, step) {
+                (0, s) if s != 4_999 => 0,
+                (1, s) if s != 4_999 => u64::MAX,
+                _ => base,
+            };
+            if r % 3 == 0 {
+                let retry = if r % 7 == 0 {
+                    Some(next() % 2_000_000_000)
+                } else {
+                    None
+                };
+                b.record(r % 5 == 0, retry, now);
+            } else if let Err(w) = b.check(&HOME_CONNECT, now) {
+                assert!(w.until <= now.saturating_add(DAY), "step {step}");
+            }
+        }
+        assert!(b.check(&HOME_CONNECT, base + DAY + 61).is_ok());
     }
 
     #[test]
