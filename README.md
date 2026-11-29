@@ -178,8 +178,9 @@ cargo test --workspace
 ```
 
 Four crates: `crates/core` is the brand-neutral core (package `freemiele`), `crates/miele` talks to
-Miele (package `freemiele-miele`), `crates/cli` is the `miele` command, `crates/app` is the Mac app (Tauri, plain HTML in `crates/app/ui/`). Tests run against the sample files in
-`fixtures/`, never the live API.
+Miele (package `freemiele-miele`), `crates/cli` is the `miele` command, `crates/app` is the Mac app
+(Tauri, plain HTML in `crates/app/ui/`). Tests run against the sample files in `fixtures/`, never
+the live API.
 
 ## Logo
 
